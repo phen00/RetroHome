@@ -77,6 +77,17 @@ class ConsoleList(Screen):
             self.sel = max(0, min(n - 1, self.sel + step))
         elif a == "a":
             self.app.push(GameList(self.app, self.consoles[self.sel]))
+        elif a == "y":
+            self.open_search()
+
+    def open_search(self, value=""):
+        from .keyboard import Keyboard
+
+        def done(q):
+            if q and q.strip():
+                self.app.push(SearchResults(self.app, q.strip(), self.consoles))
+        self.app.push(Keyboard(self.app, "Search every console", value, done,
+                               hint="e.g. fire emblem, zelda, sonic"))
 
     def update(self, dt):
         row = self.sel // self.COLS
@@ -85,7 +96,9 @@ class ConsoleList(Screen):
 
     def draw(self, s):
         gfx.blit_text(s, "RetroAchievements Library", (60, 34), 34, gfx.TEXT, True)
-        gfx.blit_text(s, "Pick a console to see every game that has achievements.", (60, 80), 18, gfx.TEXT_DIM)
+        from ...padstyle import text_label
+        gfx.blit_text(s, "Pick a console to see every game that has achievements, or press "
+                      f"{text_label(self.app.input.pad_family, 'y')} to search them all.", (60, 80), 18, gfx.TEXT_DIM)
         if self.error:
             gfx.blit_text(s, self.error, (60, 140), 20, gfx.RED, max_w=gfx.W - 120)
             return
@@ -118,7 +131,188 @@ class ConsoleList(Screen):
         s.set_clip(None)
 
     def hints(self):
-        return [("a", "Open"), ("lb", "Page up"), ("rb", "Page down"), ("b", "Back")]
+        h = [("a", "Open")] + ([("y", "Search")] if self.consoles else [])
+        return h + [("lb", "Page up"), ("rb", "Page down"), ("b", "Back")]
+
+
+# ---------------------------------------------------------------- search across consoles
+def search_key(text: str) -> str:
+    """Lower case, accents dropped (Pokémon -> pokemon), punctuation -> spaces."""
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    return " " + re.sub(r"[^a-z0-9]+", " ", t).strip() + " "
+
+
+def matches(query: str, title: str) -> bool:
+    """Every word of the query appears in the title (word starts, so 'emb' finds Emblem)."""
+    key = search_key(title)
+    return all(" " + w in key for w in search_key(query).split())
+
+
+class SearchResults(Screen):
+    """Games with achievements on every console whose title matches, with their console beside them.
+
+    RetroAchievements has no search API, so each console's game list is fetched (cached for a week,
+    shared with the library matcher) and filtered here; results appear as consoles finish."""
+
+    def __init__(self, app, query, consoles):
+        super().__init__(app)
+        self.query = query
+        self.consoles = [c for c in consoles or [] if int(c.get("ID") or 0)]
+        self.by_id = {int(c["ID"]): c for c in self.consoles}
+        self.results = []
+        self.done = 0
+        self.errors = 0
+        self.sel = 0
+        self.scroll = 0
+        self.closed = False
+        self.lock = threading.Lock()
+        client = app.ra.client
+        # consoles with a roms folder first, so the results you can play come in soonest
+        order = sorted(self.consoles, key=lambda c: (c.get("_folder") is None, c.get("Name", "").lower()))
+        threading.Thread(target=self._search, args=(client, order), daemon=True).start()
+
+    def _search(self, client, order):
+        for c in order:
+            if self.closed:
+                return
+            cid = int(c.get("ID") or 0)
+            try:
+                games = client.games_for_console(cid) if client else []
+            except Exception:  # noqa: BLE001
+                games, self.errors = [], self.errors + 1
+            hits = []
+            for g in games:
+                title = g.get("Title", "")
+                if any(matches(self.query, part) for part in title.split(" | ")):
+                    hits.append(dict(g, _console=c))
+            with self.lock:
+                if hits:
+                    keep = self.results[min(self.sel, len(self.results) - 1)] if self.results else None
+                    self.results = sorted(self.results + hits, key=self._order)
+                    if keep is not None:          # don't jump around while new results arrive
+                        self.sel = self.results.index(keep)
+                self.done += 1
+
+    @staticmethod
+    def _on_consoles(items):
+        n = len({g["_console"]["ID"] for g in items})
+        return f"  ·  on {n} console{'s' if n != 1 else ''}"
+
+    @staticmethod
+    def _order(g):
+        t = g.get("Title", "")
+        odd = t.startswith("~") or "[Subset" in t       # hacks, homebrew and subsets after the real games
+        return (odd, search_key(t).strip(), g["_console"].get("Name", "").lower())
+
+    @property
+    def searching(self):
+        return self.done < len(self.consoles)
+
+    def on_action(self, a):
+        if a == "b":
+            self.closed = True
+            self.app.pop()
+            return
+        if a == "y":
+            self.closed = True
+            self.app.pop()
+            top = self.app.top
+            if isinstance(top, ConsoleList):
+                top.open_search(self.query)
+            return
+        with self.lock:
+            items = list(self.results)
+        n = len(items)
+        if not n:
+            return
+        if a in ("up", "down", "lb", "rb"):
+            step = {"up": -1, "down": 1, "lb": -10, "rb": 10}[a]
+            self.sel = max(0, min(n - 1, self.sel + step))
+            return
+        g = items[min(self.sel, n - 1)]
+        c = g["_console"]
+        if a == "x":
+            from .achievements import Achievements
+            self.app.push(Achievements(self.app, ra_id=g.get("ID"), title=g.get("Title", ""),
+                                       console=c.get("Name", ""), icon=media_url(g.get("ImageIcon", ""))))
+        elif a == "a":
+            local = next((x for x in self.app.library.all if x.ra_game_id == int(g.get("ID") or 0)), None)
+            if local:
+                self.app.launch(local)
+            elif not c.get("_folder"):
+                self.app.dialog("No roms folder for this console",
+                                f"RetroHome doesn't have an EmuDeck folder for {c.get('Name')}, so it "
+                                "wouldn't know where to put the game.")
+            else:
+                open_browser(self.app, g, c["_folder"], c.get("Name", ""))
+
+    def draw(self, s):
+        gfx.blit_text(s, f"Search: {self.query}", (60, 30), 32, gfx.TEXT, True, max_w=gfx.W - 120)
+        with self.lock:
+            items = list(self.results)
+            done = self.done
+        total = len(self.consoles)
+        status = (f"{len(items)} game{'s' if len(items) != 1 else ''} with achievements"
+                  + (f"  ·  searching consoles {done}/{total}…" if done < total else
+                     self._on_consoles(items) if items else ""))
+        gfx.blit_text(s, status, (60, 74), 16, gfx.TEXT_DIM)
+        if total and done < total:
+            gfx.progress_bar(s, (60, 100, 260, 5), done / total)
+        if not items:
+            from ...padstyle import text_label
+            msg = ("Searching every console…" if done < total else
+                   f"No games with achievements match \"{self.query}\". Press "
+                   f"{text_label(self.app.input.pad_family, 'y')} to search again.")
+            gfx.blit_text(s, msg, (60, 130), 20, gfx.TEXT_FAINT)
+            return
+        self.sel = min(self.sel, len(items) - 1)
+        y0, row_h = 122, 64
+        visible = max(1, (gfx.H - 60 - y0) // row_h)
+        if self.sel < self.scroll:
+            self.scroll = self.sel
+        elif self.sel >= self.scroll + visible:
+            self.scroll = self.sel - visible + 1
+        have = {g.ra_game_id for g in self.app.library.all if g.ra_game_id}
+        progress = {int(p.get("GameID") or 0): p for p in self.app.ra.completion}
+        cw = 250
+        for i in range(self.scroll, min(len(items), self.scroll + visible)):
+            g = items[i]
+            c = g["_console"]
+            gid = int(g.get("ID") or 0)
+            r = pygame.Rect(60, y0 + (i - self.scroll) * row_h, gfx.W - 120, row_h - 8)
+            sel = i == self.sel
+            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 12)
+            if sel:
+                gfx.glow_border(s, r, 12, self.app.t)
+            ic = url_image(self.app, media_url(g.get("ImageIcon", "")), 44, radius=6)
+            draw_icon_slot(s, (r.x + 6, r.y + 6, 44, 44), ic, 6)
+            right = r.right - 16 - cw
+            gfx.blit_text(s, g.get("Title", ""), (r.x + 64, r.y + 7), 18, gfx.TEXT, True, max_w=right - r.x - 240)
+            line = f"{g.get('NumAchievements', 0)} achievements  ·  {fmt_int(g.get('Points', 0))} points"
+            p = progress.get(gid)
+            if p and int(p.get("MaxPossible") or 0):
+                line += f"  ·  you: {int(p.get('NumAwarded') or 0)}/{int(p.get('MaxPossible') or 0)}"
+            gfx.blit_text(s, line, (r.x + 64, r.y + 31), 14, gfx.TEXT_DIM, max_w=right - r.x - 240)
+            # the console, the point of the search
+            cicon = url_image(self.app, c.get("IconURL", ""), 28, radius=4)
+            draw_icon_slot(s, (right, r.centery - 14, 28, 28), cicon, 4)
+            gfx.blit_text(s, c.get("Name", ""), (right + 38, r.y + 9), 15, gfx.TEXT, True, max_w=cw - 40)
+            tag, col = (("✓ In your library", gfx.GREEN) if gid in have else
+                        (f"roms/{c['_folder']}", gfx.TEXT_FAINT) if c.get("_folder") else
+                        ("No roms folder", gfx.TEXT_FAINT))
+            gfx.blit_text(s, tag, (right + 38, r.y + 31), 13, col, max_w=cw - 40)
+
+    def hints(self):
+        with self.lock:
+            items = list(self.results)
+        h = []
+        if items:
+            g = items[min(self.sel, len(items) - 1)]
+            have = any(x.ra_game_id == int(g.get("ID") or 0) for x in self.app.library.all)
+            h = [("a", "Play" if have else "Get game"), ("x", "Achievements")]
+        return h + [("y", "New search"), ("b", "Back")]
 
 
 # ---------------------------------------------------------------- games on a console

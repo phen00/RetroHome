@@ -200,6 +200,12 @@ ones already in your library and your progress. On a game: **A** opens it in Ret
 **X** shows its achievements, **Y** filters (all / not in library / in library), left/right
 jump between letters.
 
+To find a game without knowing its console, press **Y** on the console screen and type part of its
+name ("fire emblem"). RetroHome searches every console's list (each is cached for a week, so the
+first search takes a little longer) and shows every match with its console beside it. **A** gets
+the game, or plays it if it's already in your library; **X** shows its achievements; **Y** searches
+again.
+
 The browser opens on the game's RetroAchievements page; *Supported files* (or X on the pad)
 shows the exact ROM versions that work with its achievements. Anything you download is
 unpacked automatically (zip, 7z, rar, tar) and filed into the right `roms/<system>` folder —

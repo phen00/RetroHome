@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.16 — 2026-10-25
+- **Search in the RA Library:** press Y on the console screen and type a name (like "fire emblem")
+  to find every game with achievements on every console, with its console shown next to it.
+  A gets the game (or plays it if you have it), X shows its achievements
+
 ## 1.0.15 — 2026-10-23
 - **RetroHome accounts:** RetroHome Online now just works. The first time you choose a user,
   RetroHome asks for an email and a password to create your account (or *Not now*), and it

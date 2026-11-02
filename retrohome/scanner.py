@@ -159,6 +159,33 @@ def _referenced_files(path: Path) -> set:
     return refs
 
 
+def _nintendo_disc_names(path, root, is_dir, title, tags, alts, extra):
+    """GameCube / Wii: use the name stored on the disc (and the folder name) when the file is only
+    named by its game code - "Super Mario Galaxy [RMGE01]/RMGE01.wbfs" -> "Super Mario Galaxy"."""
+    from .discinfo import CODE_RE, read_disc_info
+    info = None if is_dir else read_disc_info(path)
+    code = info[0] if info else ""
+    if info and info[1]:
+        alts.append(info[1])
+    if code:
+        extra["disc_code"] = code
+    stem = path.stem.split(".")[0]
+    # "RMGE01", not "Tetris": codes are in capitals and match the disc, or at least contain a digit
+    named_by_code = bool(CODE_RE.match(stem)) and (stem == code or any(ch.isdigit() for ch in stem))
+    folder_title, folder_tags = "", ""
+    if named_by_code and path.parent != root:
+        folder_title, folder_tags = clean_title(path.parent.name)
+        if folder_title and not CODE_RE.match(folder_title):
+            alts.append(folder_title)
+    if named_by_code:
+        # the file name is just the game code: show a real name instead
+        if folder_title and not CODE_RE.match(folder_title):
+            title, tags = folder_title, folder_tags
+        elif info and info[1]:
+            title = info[1].title() if info[1].isupper() else info[1]
+    return title, tags
+
+
 def scan_system(rom_dir: Path, folder: str, max_depth: int = 3) -> list:
     system = get_system(folder)
     root = rom_dir / folder
@@ -218,9 +245,12 @@ def scan_system(rom_dir: Path, folder: str, max_depth: int = 3) -> list:
         except OSError:
             size = 0
         alt, _ = strip_release_number(base)
+        alts = [alt] if alt else []
+        extra = {}
+        if system.ra in (16, 19) or folder.lower() in ("gc", "wii", "primehack"):
+            title, tags = _nintendo_disc_names(path, root, is_dir, title, tags, alts, extra)
         games.append(Game(id=f"{folder}/{rel}", system=system, path=path, file_name=base,
-                          title=title, tags=tags, size=size, is_dir=is_dir,
-                          alt_names=[alt] if alt else []))
+                          title=title, tags=tags, size=size, is_dir=is_dir, alt_names=alts, extra=extra))
     games = group_discs(games)
     games.sort(key=lambda g: g.title.lower())
     return games

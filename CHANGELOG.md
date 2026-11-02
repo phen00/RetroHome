@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.17 — 2026-11-02
+- Fixed Wii and GameCube games named only by their game code (like `RMGE01.wbfs` in a
+  `Super Mario Galaxy [RMGE01]` folder) not being recognised: RetroHome now reads the game's name
+  from the disc itself, so it gets the right title, box art and RetroAchievements set
+- `.wia` Wii and GameCube images are now recognised
+
 ## 1.0.16 — 2026-10-25
 - **Search in the RA Library:** press Y on the console screen and type a name (like "fire emblem")
   to find every game with achievements on every console, with its console shown next to it.

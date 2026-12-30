@@ -198,6 +198,7 @@ def test_the_in_game_menu(make_app, roms, tmp_path):
         playing.proc.kill()
 
 
+@linux
 def test_there_is_always_something_on_screen(make_app, roms, monkeypatch):
     """In Game Mode, no window at all means the Steam library shows. RetroHome hides while you play on after
     using the menu, so it has to be back before the emulator's program has ended."""

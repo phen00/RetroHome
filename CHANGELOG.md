@@ -20,7 +20,6 @@
 - One controller layout for Dolphin, PCSX2 and DuckStation, with an undo
 - Choose whether A in Nintendo games is where Nintendo has it, or the button that says A
 
-## 1.1.0 — 2026-12-30
 **A new look**
 - Your games stand on a shelf as boxes in their real shapes, over full-screen game art with crisp pixels
 - **Quick menu:** press Start (or the Xbox / PS button) on any main screen for your library, friends,

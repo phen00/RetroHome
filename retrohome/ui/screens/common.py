@@ -41,9 +41,10 @@ def fmt_hours(secs):
 
 
 def tile_surface(app, game, size, radius=14, fetch=True):
-    """Square game tile, art from edge to edge. A box that is nearly square is cropped to one. The long ones
-    would lose half their title that way: for those it's the game's square RetroAchievements icon, and
-    without one the end of the box that has the title."""
+    """Square game tile, art from edge to edge: SteamGridDB's if there is any, else the
+    box. A box that is nearly square is cropped to one. The long ones would lose half their title that way:
+    for those it's the game's square RetroAchievements icon, and without one the end of the box that has
+    the title."""
     icon = game.extra.get("icon") or game.extra.get("ra_icon")
 
     def make(im):
@@ -56,6 +57,9 @@ def tile_surface(app, game, size, radius=14, fetch=True):
         w, h = im.get_size()
         return gfx.layer((2 if 0.66 < w / h < 1.25 else 1, 1))
     art = app.artwork.get(game, fetch=fetch) if app.artwork else None
+    made = app.artwork.tile(game, fetch) if app.artwork else None
+    if made and (tile := app.images.derive(("tile", size, radius), made, make)):
+        return tile
     shape = art and app.images.derive(("shape",), art, fits)
     tile = None
     if icon and (not art or (shape and shape.get_width() == 1)):

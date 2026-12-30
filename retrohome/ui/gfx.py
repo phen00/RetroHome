@@ -533,6 +533,17 @@ def cover(surf, box_w, box_h):
     return out
 
 
+def wide(surf, box_w, box_h):
+    """cover() for a picture much wider than the screen. Such art has its subject in the middle; this puts
+    that a little to the right, because words go at the left."""
+    real = _real(surf)
+    w, h = real.get_size()
+    show = round(h * box_w / box_h)                 # how much of its width fits
+    if show >= w:
+        return cover(surf, box_w, box_h)
+    return scale_to(real.subsurface((round((w - show) * 0.4), 0, show, h)), (box_w, box_h))
+
+
 def ambient(surf, w, h, light=1.0):
     """A picture so far out of focus that only its light is left, w x h."""
     small = Layer(cover(surf, 80 / K, 80 * h / w / K).real, 1)
@@ -588,6 +599,17 @@ def opaque(surf):
     return Layer(surf.real.convert(), surf.k)
 
 
+def _decode(path, tall):
+    try:
+        im = pygame.image.load(path)
+        w, h = im.get_size()
+        if h > tall and im.get_bitsize() in (24, 32):
+            im = _smooth(im, (max(2, round(w * tall / h)), tall))
+        return im
+    except pygame.error as e:
+        raise OSError(str(e)) from None         # the file is damaged
+
+
 class Images:
     """Loads image files (and remote URLs via a disk cache) into surfaces."""
 
@@ -596,6 +618,7 @@ class Images:
         self.raw = SurfaceCache(96 * MB)        # path -> decoded picture
         self.derived = SurfaceCache(256 * MB)   # (key, path) -> scaled / blurred / rounded version
         self.bad = set()                        # files that aren't pictures
+        self.decoding = set()                   # being loaded in the background
         self.url_state = {}                     # url -> Path (here) | "pending" | False (there is none)
         self.url_dir = cache_dir() / "web"
         self.url_dir.mkdir(parents=True, exist_ok=True)
@@ -624,12 +647,30 @@ class Images:
             self.bad.add(key)
             return None
 
-    def derive(self, key, path, make):
+    def load_aside(self, path):
+        """load() for big pictures: decoded in the background, and no taller than the screen, so nothing stutters."""
+        tall = round(H * K)
+        key = f"{path}@{tall}"
+        if key in self.bad or key in self.decoding or self.raw.get(key) is not None:
+            return self.raw.get(key)
+        self.decoding.add(key)
+
+        def ready(surf):
+            self.decoding.discard(key)
+            self.raw.put(key, surf.convert_alpha() if surf.get_flags() & pygame.SRCALPHA else surf.convert())
+
+        def failed(_):
+            self.decoding.discard(key)
+            self.bad.add(key)
+        self.tasks.submit(_decode, str(path), tall, callback=ready, error=failed)
+        return None
+
+    def derive(self, key, path, make, aside=False):
         """Cached transformed version of an image: make(surface) -> Layer. None until it's loaded."""
         k = (key, str(path))
         s = self.derived.get(k)
         if s is None:
-            base = self.load(path)
+            base = self.load_aside(path) if aside else self.load(path)
             if base is None:
                 return None
             s = self.derived.put(k, make(base))

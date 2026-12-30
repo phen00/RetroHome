@@ -13,6 +13,7 @@ from ...emulators import STANDALONE, LaunchError
 from ...padstyle import CHOICES
 from ...paths import FROZEN, config_dir
 from ...popup import SOUNDS, own_sound
+from ...steamgrid import KINDS
 from .. import gfx
 from ..screen import Screen
 from ..widgets import focus, list_window, move, row_box, switch, zone
@@ -29,7 +30,7 @@ from .browser_host import (
 from .common import header
 from .emulators import ComboSettings, EmulatorList
 from .menu import Menu
-from .setup import FolderBrowser, RASetup, Welcome
+from .setup import ArtSetup, FolderBrowser, RASetup, Welcome
 from .update import check_for_updates
 from .users import ManageUser, OnlineSignIn, UserSelect
 
@@ -97,7 +98,9 @@ class Settings(Screen):
                     "Everything in your ROM folder, not only games with a RetroAchievements set" if self.app.ra.enabled
                     else "Applies once you sign in to RetroAchievements",
                     partial(self._toggle, "show_all_games"), cfg["show_all_games"]),
-                Row("Find missing pictures", "Look online again for box art and screenshots", self._retry_art)]
+                Row("SteamGridDB artwork", "Large backgrounds, logos and tiles, free with a Steam account",
+                    partial(self._open, ArtSetup), "On" if cfg["sgdb_key"] else "Off"),
+                Row("Find missing pictures", "Look online again for artwork", self._retry_art)]
 
     def _screen_rows(self):
         cfg = self.app.config
@@ -109,7 +112,7 @@ class Settings(Screen):
                     gfx.ACCENTS.get(cfg["accent"], gfx.ACCENTS["white"])[0]),
                 Row("Button names", "What the prompts call your controller's buttons", self._next_names,
                     CHOICES.get(cfg["button_names"], "Automatic")),
-                Row("Game screenshots", "Fade in behind the game you're on",
+                Row("Game backgrounds", "Artwork or screenshots behind the game you're on",
                     partial(self._toggle, "screenshot_backgrounds"), cfg["screenshot_backgrounds"]),
                 Row("Menu sounds", "Quiet blips as you move around", self._toggle_sounds, cfg["menu_sounds"]),
                 Row("Animations", "Gliding, fading and the start-up screen", partial(self._toggle, "animations"),
@@ -307,7 +310,8 @@ class Settings(Screen):
         if not art:
             return
         missing = [g for g in self.app.library.all
-                   if art.state.get(g.id, "unknown") is None or art.shots.get(g.id) == []]
+                   if art.state.get(g.id, "unknown") is None or art.shots.get(g.id) == []
+                   or any(at in art.big and art.big[at] is None for at in ((g.id, k) for k in KINDS))]
         for g in missing:
             art.refresh(g)
         self.app.toast(f"Looking for pictures for {len(missing)} game{'s' if len(missing) != 1 else ''}"

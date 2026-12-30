@@ -36,7 +36,8 @@ from PyQt6.QtWidgets import (
 from .installer import InstallError, install
 from .padstyle import family_from_name, text_label
 from .paths import cache_dir, resource, system_env
-from .rakey import SETTINGS_URL, find_key, find_user, key_from_clipboard
+from .rakey import SETTINGS_URL, find_grid_key, find_key, find_user, key_from_clipboard
+from .steamgrid import KEY_URL
 from .systems import get_system
 
 STYLE = """
@@ -239,6 +240,11 @@ class Browser(QMainWindow):
             QApplication.clipboard().dataChanged.connect(self._clipboard_key)
             self.where.setText("Sign in to RetroAchievements - RetroHome picks up your Web API key automatically")
 
+        self.signed_in = False              # came back from Steam's sign-in page
+        if a.grab_grid_key:
+            self.view.loadFinished.connect(lambda ok: self._look_for_grid_key())
+            self.where.setText("Sign in with Steam - RetroHome picks up your SteamGridDB key automatically")
+
         self.pad = Pad()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -287,6 +293,46 @@ class Browser(QMainWindow):
             elif path.startswith("/settings"):
                 self.status.setText("Press the copy button next to your Web API Key")
         self.view.page().runJavaScript(self._GRAB_JS, got)
+
+    def _look_for_grid_key(self):
+        """The same for SteamGridDB: you sign in there with Steam, and may have to press a button to make
+        a key, so keep looking while its page is open."""
+        url = self.view.url()
+        if self.found_key:
+            return
+        if "steamcommunity.com" in url.host() or "steampowered.com" in url.host():
+            self.signed_in = True
+            return
+        if "steamgriddb.com" not in url.host():
+            return
+        if not url.path().startswith("/profile/preferences"):
+            if self.signed_in:
+                self.signed_in = False
+                self.go(KEY_URL)
+            return
+
+        def got(raw):
+            try:
+                d = json.loads(raw or "{}")
+            except ValueError:
+                d = {}
+            key = find_grid_key(d.get("text", ""), d.get("values", []))
+            if key and not self.found_key:
+                self.found_key = True
+                self._report({"status": "grid_key", "key": key, "files": [], "message": "Found your key"})
+                self.status.setText("✓ Found your key - returning to RetroHome")
+                QTimer.singleShot(1200, self.close)
+            elif not key and not self.grid_waiting:
+                self.status.setText("Create an API key on this page")
+                self.grid_waiting = True
+                QTimer.singleShot(1500, again)
+
+        def again():
+            self.grid_waiting = False
+            self._look_for_grid_key()
+        self.view.page().runJavaScript(self._GRAB_JS, got)
+
+    grid_waiting = False
 
     def _clipboard_key(self):
         key = key_from_clipboard(QApplication.clipboard().text())
@@ -468,6 +514,7 @@ def main():
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--pad-family", default="xbox")
     ap.add_argument("--grab-ra-key", action="store_true")
+    ap.add_argument("--grab-grid-key", action="store_true")
     a = ap.parse_args()
     os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu-sandbox")
     app = QApplication(sys.argv[:1])

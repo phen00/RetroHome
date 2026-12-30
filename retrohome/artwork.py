@@ -1,4 +1,7 @@
-"""Box art and background screenshots: local scraped media first, then the internet.
+"""Box art, logos and backgrounds: local scraped media first, then the internet.
+
+With a SteamGridDB key (steamgrid.py), its big backgrounds, logos and square tiles come right after the
+player's own media, and what follows is for games it doesn't have.
 
 Box art order:
   1. Already-scraped media (EmuDeck/ES-DE downloaded_media, or roms/<system>/media)
@@ -55,7 +58,9 @@ def _safe(name: str) -> str:
 
 
 class Artwork:
-    def __init__(self, emulation_dir: Path, rom_dir: Path, tasks, ra_boxart=None, ra_images=None):
+    AT_ONCE = 3                     # SteamGridDB pictures fetched at the same time
+
+    def __init__(self, emulation_dir: Path, rom_dir: Path, tasks, ra_boxart=None, ra_images=None, grid=None):
         self.emulation_dir = Path(emulation_dir)
         self.rom_dir = Path(rom_dir)
         self.tasks = tasks
@@ -70,6 +75,10 @@ class Artwork:
         self.shots = {}                # game.id -> [Path] | "pending"
         self.logo_dir = cache_dir() / "logos"
         self.logos = {}                # game.id -> Path | None | "pending"
+        self.grid = grid               # SteamGridDB, or None without a key
+        self.big = {}                  # (game.id, kind) -> Path | None | "pending"
+        self._wanted, self._fetching = [], 0
+        self.own = {}                  # (game.id, kind) -> the player's own fanart / logo
         self._indexes = {}
         self._index_locks = {}
 
@@ -115,19 +124,87 @@ class Artwork:
             except OSError:
                 pass
         self._logo_path(game).with_suffix(".none").unlink(missing_ok=True)
+        if self.grid:
+            self.grid.forget(game)
+        for kind in ("hero", "logo", "tile"):
+            if not isinstance(self.big.get((game.id, kind)), Path):
+                self.big.pop((game.id, kind), None)
         self.state.pop(game.id, None)
         self.shots.pop(game.id, None)
         self.logos.pop(game.id, None)
         self.get(game)
 
+    # ------------------------------------------------------------ SteamGridDB
+    def use_grid(self, grid):
+        """A key was added or removed."""
+        self.grid = grid
+        self.big.clear()
+        self._wanted.clear()
+
+    def _big(self, game, kind, fetch=True):
+        """A picture from SteamGridDB: its path, None if there is none, "pending" while we find out."""
+        at = (game.id, kind)
+        if at in self.big or not self.grid:
+            return self.big.get(at)
+        path = self.grid.path(game, kind)
+        if path.exists() or self.grid.nothing(game, kind) or self.grid.refused:
+            self.big[at] = path if path.exists() else None
+            return self.big[at]
+        if not fetch:
+            return None
+        self.big[at] = "pending"
+        self._wanted.append((game, kind))
+        self._next_big()
+        return "pending"
+
+    def _next_big(self):
+        """The newest wish first, and tiles last: the player is looking at the game they just moved to."""
+        while self._wanted and self._fetching < self.AT_ONCE:
+            i = max(range(len(self._wanted)), key=lambda i: (self._wanted[i][1] != "tile", i))
+            (game, kind), grid = self._wanted.pop(i), self.grid
+            self._fetching += 1
+
+            def done(res, at=(game.id, kind), grid=grid):
+                self._fetching -= 1
+                if grid is self.grid:
+                    self.big[at] = res if isinstance(res, Path) else None       # an error: try again next time
+                self._next_big()
+            self.tasks.submit(grid.fetch, game, kind, callback=done, error=done)
+
+    def _mine(self, game, kind):
+        """The player's own fanart (a list) or logo (a path), looked up once."""
+        at = (game.id, kind)
+        if at not in self.own:
+            self.own[at] = self._local(game, self._local_dirs(game, "fanart"), many=True) if kind == "fanart" else \
+                self._local(game, self._local_dirs(game, "marquees", "wheel"))
+        return self.own[at]
+
+    def backgrounds(self, game):
+        """What to show behind the game, taking turns. Empty while there's nothing (yet)."""
+        mine = self._mine(game, "fanart")
+        if mine:
+            return mine
+        big = self._big(game, "hero")
+        if big:
+            return [big] if isinstance(big, Path) else []
+        return self.screenshots(game)
+
+    def tile(self, game, fetch=True):
+        """Square art made for it, or None: then the box has to do."""
+        big = self._big(game, "tile", fetch)
+        return big if isinstance(big, Path) else None
+
     # ------------------------------------------------------------ logos
     def logo(self, game):
         """The game's logo as a local path, or None (and start looking for it in the background)."""
+        found = self._mine(game, "logo") or self._big(game, "logo")
+        if found:
+            return found if isinstance(found, Path) else None
         if game.id in self.logos:
             st = self.logos[game.id]
             return st if isinstance(st, Path) else None
         dest, neg = self._logo_path(game), self._logo_path(game).with_suffix(".none")
-        found = self._local(game, self._local_dirs(game, "marquees", "wheel")) or (dest if dest.exists() else None)
+        found = dest if dest.exists() else None
         looked = neg.exists() and time.time() - neg.stat().st_mtime < RETRY_AFTER
         self.logos[game.id] = found
         if not found and not looked:
@@ -241,15 +318,16 @@ class Artwork:
         return []
 
     def pictures(self, game):
-        """Everything there is to look at, for the game's page: screenshots, title screen, box."""
+        """Everything there is to look at, for the game's page: big art, screenshots, title screen, box."""
         if self.shots.get(game.id) == "pending" or not isinstance(self.shots.get(game.id), list):
             self.screenshots(game)
         folder, prefix = self.shot_dir / game.system.folder, _safe(game.file_name) + "__"
         cached = sorted(p for p in folder.iterdir() if p.name.startswith(prefix)) if folder.is_dir() else []
         cached.sort(key=lambda p: p.stem[len(prefix):] not in PLAYING)
-        box = self.get(game)
-        return [*self._local(game, self._local_dirs(game, "fanart", "screenshots", "titlescreens"), many=True), *cached,
-                *([box] if box else [])]
+        box, big = self.get(game), self._big(game, "hero")
+        first = [big] if isinstance(big, Path) else []
+        mine = self._local(game, self._local_dirs(game, "fanart", "screenshots", "titlescreens"), many=True)
+        return [*first, *mine, *cached, *([box] if box else [])]
 
     def _fetch_shots(self, game):
         folder = self.shot_dir / game.system.folder

@@ -8,6 +8,7 @@ from ...paths import IS_WINDOWS, default_new_rom_dir, default_rom_dir_candidates
 from ...rakey import SETTINGS_URL
 from ...retroach import RAError, RetroAchievements
 from ...scanner import ensure_rom_dir
+from ...steamgrid import KEY_URL, BadKey, SteamGridDB
 from ...systems import ALL_FOLDERS
 from .. import gfx
 from ..screen import Screen
@@ -323,3 +324,58 @@ class RASetup(Menu):
         self.app.library.version += 1
         self.status = ""
         self._build()
+
+
+class ArtSetup(Menu):
+    """Big artwork from SteamGridDB, with a free key of the player's own."""
+
+    def __init__(self, app):
+        self.note, self.busy = "", False
+        super().__init__(app, "SteamGridDB artwork",
+                         "Large backgrounds, logos and tiles for your games, made by the people on steamgriddb.com. "
+                         "It's free: sign in with Steam once.", on_back=app.pop)
+        self._build()
+
+    def _build(self):
+        on = bool(self.app.config["sgdb_key"])
+        refused = on and self.app.artwork and self.app.artwork.grid and self.app.artwork.grid.refused
+        now = "Your key doesn't work any more. Sign in again" if refused else "On" if on else "Off"
+        items = [("Sign in with Steam", self.note or f"{now}. RetroHome picks up your key by itself", self._sign_in),
+                 ("Type the key", "steamgriddb.com, Preferences, API",
+                  lambda: self.app.push(Keyboard(self.app, "SteamGridDB key", "", self._check)))]
+        if on:
+            items.append(("Turn off", "Use screenshots and boxes again", self._off))
+        self.set_items([*items, ("Back", "", self.app.pop)])
+
+    def _say(self, note, busy=False):
+        self.note, self.busy = note, busy
+        self._build()
+
+    def _sign_in(self):
+        def closed(results):
+            found = next((r for r in reversed(results or []) if r.get("status") == "grid_key"), None)
+            if found:
+                self._check(found["key"])
+            else:
+                self._say("No key found. Sign in on the page and create a key there, or type it below")
+        open_page(self.app, KEY_URL, "Sign in to SteamGridDB", ["--grab-grid-key"], closed,
+                  note="Sign in with Steam on the page. RetroHome picks up your key.")
+
+    def _check(self, key):
+        key = key.replace(" ", "")
+        if self.busy or not key:
+            return
+        self._say("Checking…", busy=True)
+
+        def ok(_):
+            self.app.set_art_key(key)
+            self.app.toast("SteamGridDB artwork is on")
+            self._say("")
+
+        def failed(e):
+            self._say("SteamGridDB doesn't know that key" if isinstance(e, BadKey) else f"Couldn't check the key: {e}")
+        self.app.tasks.submit(SteamGridDB(key, Path()).check, callback=ok, error=failed)
+
+    def _off(self):
+        self.app.set_art_key("")
+        self._say("")

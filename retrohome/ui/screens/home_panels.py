@@ -43,7 +43,8 @@ def _trim_logo(im):
     if box.w < 8 or box.h < 8 or min(im.get_at(p).a for p in ((0, 0), (im.get_width() - 1, 0))) > 40:
         return gfx.layer((1, 1))
     im = im.subsurface(box)
-    r, g, b, _ = pygame.transform.average_color(im, consider_alpha=True)
+    sample = pygame.transform.scale(im, (min(96, im.get_width()), min(48, im.get_height())))     # its sums overflow
+    r, g, b, _ = pygame.transform.average_color(sample, consider_alpha=True)
     if max(r, g, b) < 60:
         return gfx.layer((1, 1))
     return gfx.fit(im, *LOGO)

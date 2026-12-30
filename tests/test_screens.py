@@ -107,6 +107,7 @@ def test_game_logo(make_app, roms, web, monkeypatch):
     folder.mkdir(parents=True)
     (folder / f"{game.file_name}.png").write_bytes(b"x")
     art.logos.clear()
+    art.own.clear()
     assert art.logo(game).parent == folder
 
 

@@ -110,7 +110,8 @@ From top to bottom:
   *Friends* (who's playing right now)
 * **Your level and XP** along the bottom
 
-**Better pictures.** Backgrounds are screenshots of the game. If you scrape your games with EmuDeck's or
+**Better pictures.** Backgrounds are screenshots of the game until you turn on SteamGridDB (see
+[Box art and backgrounds](#box-art-and-backgrounds)). If you scrape your games with EmuDeck's or
 ES-DE's scraper, RetroHome uses that artwork instead: *fanart* as the background and *marquees* as the logo.
 
 **Start** opens the quick menu here and on every other main screen. So does the Xbox / PS button, where
@@ -280,9 +281,19 @@ Home/PS button closes the browser.
 
 ## Box art and backgrounds
 
+**SteamGridDB** has large backgrounds, logos and square tiles made by its members, for console games as well
+as Steam games. Turn it on in *Settings → Games → SteamGridDB artwork*: **Sign in with Steam** opens their
+site, and RetroHome picks up your free key there (press the button to create one if it asks you to). You can
+also type the key, from steamgriddb.com → Preferences → API. The key stays on this device, in plain text in
+RetroHome's settings file, and is only sent to SteamGridDB.
+
+A game only gets this art if its whole name matches. If several games share a name, RetroHome takes the one
+from about the right year. Everything else falls back to what's described below, and artwork you scraped
+yourself always comes first.
+
 While you browse, the background slowly rotates through screenshots of the selected game (from
 libretro-thumbnails, RetroAchievements, and any media you scraped). Small screenshots from old consoles
-are smoothed and fade into their own colours. Turn off *Settings → Screen and sound → Game screenshots*
+are smoothed and fade into their own colours. Turn off *Settings → Screen and sound → Game backgrounds*
 to get just the colours of the box art.
 
 Tiles are square. Boxes that are nearly square are cropped to fill them; for very wide or tall ones the

@@ -1,4 +1,4 @@
-"""The RA Library: every game with achievements, to browse like a shop.
+"""Get games: every game with achievements, to browse like a shop.
 
   Store          shelves: what's new, the popular consoles, and the biggest sets on each console
   ConsoleList    every console
@@ -226,7 +226,7 @@ class Store(Screen):
         game = it if isinstance(it, Game) else None
         settled = self.rest > SETTLE
         self.back.draw(s, game, settled)
-        header(self.app, s, "RA Library")
+        header(self.app, s, "Get games")
         if not self.shelves:
             gfx.blit_text(s, self.error or "Loading…", (MARGIN, 140), 20, gfx.RED if self.error else gfx.TEXT_DIM,
                           max_w=gfx.W - 2 * MARGIN)

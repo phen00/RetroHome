@@ -42,6 +42,7 @@ class Home(Screen):
         self.logo_fade = 0.0
         self.tab_cam = 0.0      # how far the tabs are scrolled
         self.lib_version = -1
+        self.guest = None       # id of a game put in the row with "Show on Home", though it isn't recent
         self.back = Backdrop(app)
         self.last_ra_poll = time.time()
         self.on_game = None     # id of the selected game...
@@ -55,14 +56,15 @@ class Home(Screen):
             return
         cur_key = self.cats[self.cat_i][0] if self.cats else "home"
         cur_game = self.cur_game()
-        self.cats = lib.categories(self.app.only_ra)
-        if self.app.ra.enabled:
-            # the RA Library tab is always there, even with an empty library, so you can get games
-            if not self.cats:
-                self.cats = [("home", "Home", [])]
-            self.cats.insert(1, ("ralib", "RA Library", []))
-        if lib.visible(self.app.only_ra):
-            self.cats.insert(1, ("library", "Library", []))
+        recent = lib.recent(self.app.only_ra)
+        if self.guest in lib.by_id and self.guest not in {g.id for g in recent}:
+            recent.insert(0, lib.by_id[self.guest])
+        self.cats = [("home", "Home", recent)] if recent or self.app.ra.enabled else []
+        if recent:
+            self.cats.append(("library", "Library", []))
+        if self.app.ra.enabled:         # always there, even with an empty library, so you can get games
+            self.cats.append(("ralib", "Get games", []))
+        self.cats += [c for c in lib.categories(self.app.only_ra) if c[0] == "favs"]
         self.lib_version = key
         keys = [c[0] for c in self.cats]
         self.cat_i = keys.index(cur_key) if cur_key in keys else 0
@@ -103,8 +105,8 @@ class Home(Screen):
             self.cat_i = (self.cat_i + (1 if a == "rb" else -1)) % len(self.cats)
             self._snap()
             return
-        if a == "select":
-            self._open_grid()
+        if a == "select":                           # the library, whatever tab this is
+            self._open_library()
             return
         if self.focus == "tabs":
             if a == "left":
@@ -211,13 +213,19 @@ class Home(Screen):
     def _open_grid(self):
         if self.door == "ralib":
             self.app.push(Store(self.app))
-            return
+        else:
+            self._open_library()
+
+    def _open_library(self):
         self.app.push(LibraryGrid(self.app, self.cats[self.cat_i][0] if self.cats else "home",
                                   on_pick=self._picked_from_grid))
 
     def _picked_from_grid(self, cat, game):
         keys = [c[0] for c in self.cats]
-        self.cat_i = keys.index(cat) if isinstance(cat, str) and cat in keys else 0
+        self.cat_i = keys.index(cat) if cat == "favs" and cat in keys else 0
+        if game.id not in {g.id for g in self.games}:
+            self.guest, self.lib_version = game.id, -1
+            self._sync()
         for i, g in enumerate(self.games):
             if g.id == game.id:
                 self.idx = i
@@ -293,7 +301,7 @@ class Home(Screen):
             draw_game(self.app, s, g, logo, self.logo_fade, self.btn_i if self.focus == "game" else None,
                       self._tap_button)
         elif self.door == "ralib":
-            draw_library(self.app, s, "RetroAchievements library", "Every game with achievements, on every console")
+            draw_library(self.app, s, "Get games", "Every game with achievements, on every console")
         else:
             games = self.app.library.visible(self.app.only_ra) if self.door else self.games
             n, m = len(games), len({g.system.folder for g in games})
@@ -347,7 +355,7 @@ class Home(Screen):
         return start
 
     def _draw_tabs(self, s, limit):
-        """Home, the RA Library, favourites and every console, along the top. Only whole words: the line
+        """Home, the library, Get games and favourites, along the top. Only whole words: the line
         moves along when the chosen one wouldn't fit."""
         cats = self.cats or [("home", "Home", [])]
         sel = min(self.cat_i, len(cats) - 1)
@@ -391,8 +399,8 @@ class Home(Screen):
             else:
                 gfx.blit_text(s, f"None of your {len(lib.all)} games matched a RetroAchievements set",
                               (gfx.W // 2, cy - 40), 28, gfx.TEXT, True, anchor="center", max_w=gfx.W - 120)
-                gfx.blit_text(s, "Sets need specific ROM versions - check a game's Supported files in the RA Library "
-                                 "(RB), or turn on Settings > Show games without achievements.",
+                gfx.blit_text(s, "Sets need specific ROM versions - check a game's Supported files in Get games "
+                                 "or turn on Settings > Show games without achievements.",
                               (gfx.W // 2, cy + 6), 18, gfx.TEXT_DIM, anchor="center", max_w=gfx.W - 120)
             return
         if self._ralib_index() is not None:
@@ -408,7 +416,7 @@ class Home(Screen):
             gfx.rrect(s, gfx.TEXT, btn, 10)
             focus(btn, 10)
             zone(btn, lambda: self.app.act("a"))
-            gfx.blit_text(s, "Open RA Library", btn.center, 21, gfx.INK, True, anchor="center")
+            gfx.blit_text(s, "Get games", btn.center, 21, gfx.INK, True, anchor="center")
             folder = self.app.config["rom_dir"]
             y = btn.bottom + 34
             for ln in gfx.wrap(f"Already have games? Copy them into the console folders in {folder}, "
@@ -436,8 +444,8 @@ class Home(Screen):
         if self.focus != "row" or self.cur_game():
             return self.PROMPTS[self.focus]
         if not self.games and not self.door and self._ralib_index() is not None:
-            return [("a", "Open RA Library"), ("y", "Rescan"), ("start", "Quick menu")]
-        return [("a", "Open"), ("start", "Quick menu")]     # the RA Library or the grid of every game
+            return [("a", "Get games"), ("y", "Rescan"), ("start", "Quick menu")]
+        return [("a", "Open"), ("start", "Quick menu")]     # the shop or the grid of every game
 
     def _tiles(self):
         """[(index, rect)] of the tiles on screen. The selected one is at the left, a little larger; the

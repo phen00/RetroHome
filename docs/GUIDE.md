@@ -22,7 +22,7 @@ installed alongside).
 **Automatically on GitHub:** publish a release with a new tag such as `v1.2.3`. GitHub builds both
 versions and attaches them to it (`.github/workflows/release.yml`).
 
-Release builds include the RA Library browser, so they're large (~250 MB unpacked).
+Release builds include the browser for getting games, so they're large (~250 MB unpacked).
 Each release's description is that version's section of `CHANGELOG.md` - add a `## x.y.z` section
 before publishing a release.
 
@@ -99,10 +99,11 @@ a game's achievement list (even for games not in your library) and X jumps to it
 
 From top to bottom:
 
-* **Tabs** – Home, your Library, the RA Library, favourites and every console you have games for (LB/RB from
-  anywhere). **Library** opens all your games, with your consoles in a list on the left (press left to get to it)
+* **Tabs** – Home, Library, Get games and favourites (LB/RB from anywhere). **Library** opens all your
+  games, with your consoles in a list on the left (press left to get to it).
   To the right of them: your profile, search and settings
-* **Your games** – press A to play one
+* **Your recent games** – the ones you played or added last, newest first, and your library at the end of the
+  row. Press A to play one
 * **The selected game's page** – its art over the whole screen, its logo if there is one, and how long you've
   played and how many achievements you have. Press down for its buttons: Play, favourite and achievements
   (X and Y work from the row, too)
@@ -252,9 +253,9 @@ start, or **All discs**, which starts disc 1 with every disc loaded so you can s
 emulator's menu (RetroArch, DuckStation and most others support this). It remembers your last
 choice. Games that already have an `.m3u` playlist work the same as before.
 
-## RetroAchievements Library
+## Get games
 
-The **RA Library** tab (when you're signed in to RetroAchievements) works like a store. Its shelves are the
+The **Get games** tab (when you're signed in to RetroAchievements) works like a store. Its shelves are the
 newest achievement sets, the most popular consoles (with **All consoles** at the end of the row), and the
 biggest sets for each console. **See all** at the end of a shelf lists every game on that
 console: **Y** filters (all / not in library / in library) and LB/RB jump between letters.

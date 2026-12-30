@@ -128,7 +128,7 @@ class Settings(Screen):
                     "As printed" if self.app.config["nintendo_letters"] else "Like Nintendo"),
                 Row("Check emulators", "See which consoles are ready to play", self._emus),
                 Row("Emulators folder", chosen or "Automatic: finds the ones EmuDeck installed", self._emus_dir),
-                Row("Browser for the RA Library", self._browser_detail(), self._browser),
+                Row("Built-in browser", self._browser_detail(), self._browser),
                 Row("Browser graphics", self._browser_mode_detail(), self._next_browser_mode)]
 
     def _system_rows(self):

@@ -266,7 +266,7 @@ class Artwork:
         try:
             if self._libretro(game, "Named_Boxarts", dest):
                 return dest
-            if self.ra_boxart and not game.extra.get("icon"):       # the RA Library shows its icon instead
+            if self.ra_boxart and not game.extra.get("icon"):       # Get games shows its icon instead
                 url = self.ra_boxart(game)
                 if url and net.download_image(url, dest):
                     return dest

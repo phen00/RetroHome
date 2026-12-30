@@ -181,9 +181,6 @@ class Config:
     def last_played(self, game_id: str) -> float:
         return self.profile.get("history", {}).get(game_id, {}).get("last", 0)
 
-    def playtime(self, game_id: str) -> int:
-        return self.profile.get("history", {}).get(game_id, {}).get("playtime", 0)
-
     def is_fav(self, game_id: str) -> bool:
         return game_id in self.profile.get("favourites", [])
 

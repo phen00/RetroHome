@@ -211,7 +211,7 @@ def test_sleeping_mid_game_is_not_play_time(make_app, roms, monkeypatch):
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + 8 * 3600)        # the clock jumped: it slept for 8 hours
     d.settle(until=lambda: d.screen != "Playing")
-    assert d.app.config.playtime("snes/Chrono Trigger (USA).sfc") < 60
+    assert d.app.config["history"]["snes/Chrono Trigger (USA).sfc"]["playtime"] < 60
 
 
 def test_docking_changes_the_screen_size(make_app, roms, monkeypatch):

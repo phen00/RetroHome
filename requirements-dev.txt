@@ -1,0 +1,6 @@
+-r requirements.txt
+certifi
+py7zr
+pytest
+pytest-timeout
+ruff

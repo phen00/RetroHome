@@ -3,7 +3,7 @@ import math
 
 import pygame
 
-from ..padstyle import label, text_label
+from ..padstyle import label
 from . import gfx
 
 MARGIN = 60             # left and right edge of most screens
@@ -208,11 +208,6 @@ def switch(s, right, cy, on):
 KEYS = {"a": "Enter", "b": "Esc", "x": "X", "y": "Y", "lb": "Q", "rb": "E", "start": "M", "select": "Tab",
         "guide": "Esc"}
 FACE = 24               # diameter of a round button
-
-
-def button_name(app, btn):
-    """What a button is called on the controller (or keyboard) in use, as plain text."""
-    return KEYS.get(btn, btn) if app.input.last_device == "keyboard" else text_label(app.input.pad_family, btn)
 
 
 def _prompts(app, hints):

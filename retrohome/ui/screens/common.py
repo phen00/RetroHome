@@ -24,15 +24,6 @@ def ago(ts):
     return time.strftime("%d %b %Y", time.localtime(ts))
 
 
-def fmt_playtime(secs):
-    if not secs:
-        return ""
-    m = int(secs // 60)
-    if m < 60:
-        return f"{m} min played"
-    return f"{m // 60}h {m % 60:02d}m played"
-
-
 def fmt_int(n):
     try:
         return f"{int(n):,}"

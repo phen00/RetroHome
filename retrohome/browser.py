@@ -446,6 +446,9 @@ class Browser(QMainWindow):
             QApplication.processEvents()
             time.sleep(0.05)
         super().closeEvent(e)
+        page = self.view.page()         # the page has to go before the profile it uses
+        self.view.setPage(None)
+        page.deleteLater()
 
     def _busy(self, what):
         """Tell RetroHome why we aren't closing yet, so it doesn't end us."""

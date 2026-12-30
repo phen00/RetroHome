@@ -162,6 +162,17 @@ def test_archive_cannot_write_outside_its_folder(roms, tmp_path):
     assert not list(tmp_path.rglob("evil.sfc"))
 
 
+def test_archive_cannot_write_into_a_folder_with_a_similar_name(tmp_path):
+    with pytest.raises(installer.InstallError):
+        installer.extract(make_zip(tmp_path / "evil.zip", {"../out-of-here/evil.sfc": "x"}), tmp_path / "out")
+    assert not list(tmp_path.rglob("evil.sfc"))
+
+
+def test_failing_unpacker_gives_a_readable_message(monkeypatch):
+    with pytest.raises(installer.InstallError, match="Couldn't unpack it: bad archive"):
+        installer._run([sys.executable, "-c", "print('bad archive'); raise SystemExit(2)"])
+
+
 # ---------------------------------------------------------------- updates
 ASSETS = [{"name": "RetroHome-9.0.0-Windows-x64.zip", "browser_download_url": "w", "size": 1},
           {"name": "RetroHome-9.0.0-Linux-SteamDeck-x86_64.tar.gz", "browser_download_url": "l", "size": 1}]
@@ -182,6 +193,16 @@ def test_no_update_when_current_or_still_building(web):
     web.release = {"tag_name": "v9.0.0", "assets": []}
     assert updater.check() is None
     assert updater.parse_version("v1.10.0") > updater.parse_version("1.9.9")
+
+
+def test_damaged_update_download_is_refused(tmp_path):
+    import hashlib
+    good = make_zip(tmp_path / "RetroHome-Windows.zip", {"RetroHome/RetroHome": "p", "RetroHome/RetroHome.exe": "p"})
+    info = {"name": good.name, "url": good.as_uri(), "size": good.stat().st_size, "digest": "sha256:" + "0" * 64}
+    with pytest.raises(updater.UpdateError, match="damaged"):
+        updater.download(info)
+    info["digest"] = "sha256:" + hashlib.sha256(good.read_bytes()).hexdigest()
+    assert (updater.download(info) / "RetroHome.exe").exists()
 
 
 @linux_only

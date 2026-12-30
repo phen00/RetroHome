@@ -11,7 +11,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from .paths import IS_WINDOWS
+from .paths import IS_WINDOWS, system_env
 from .scanner import JUNK_EXT, _game_dir_target, disc_info
 from .systems import BY_FOLDER, get_system
 
@@ -64,16 +64,16 @@ def _tool(*names):
 
 def _run(cmd):
     kw = {"creationflags": 0x08000000} if IS_WINDOWS else {}   # no console window
-    from .paths import system_env
     r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=system_env(), **kw)
     if r.returncode != 0:
-        raise InstallError(r.stdout.decode(errors="replace").strip().splitlines()[-1:] or ["extract failed"])
+        out = r.stdout.decode(errors="replace").strip().splitlines()
+        raise InstallError(f"Couldn't unpack it: {out[-1] if out else 'the archive may be damaged'}")
 
 
 def _safe_members(dest: Path):
     dest = dest.resolve()
     for p in dest.rglob("*"):
-        if not str(p.resolve()).startswith(str(dest)):
+        if not p.resolve().is_relative_to(dest):
             raise InstallError("Archive tried to write outside its folder - refused.")
 
 
@@ -84,8 +84,7 @@ def extract(archive: Path, dest: Path):
         if name.endswith(".zip"):
             with zipfile.ZipFile(archive) as z:
                 for m in z.infolist():
-                    target = (dest / m.filename).resolve()
-                    if not str(target).startswith(str(dest.resolve())):
+                    if not (dest / m.filename).resolve().is_relative_to(dest.resolve()):
                         raise InstallError("Archive contains unsafe paths - refused.")
                 z.extractall(dest)
         elif name.endswith((".tar", ".tar.gz", ".tgz")):
@@ -128,7 +127,8 @@ def extract(archive: Path, dest: Path):
 
 
 # ---------------------------------------------------------------- placement
-def _unique(target: Path, src: Path) -> Path:
+def _unique(target: Path, src: Path):
+    """A free name for target, or None if this very file is already there."""
     if not target.exists():
         return target
     try:
@@ -204,7 +204,7 @@ def install(download: Path, rom_dir: Path, folder: str) -> dict:
 
 def _is_game_file(p: Path, system) -> bool:
     ext = p.suffix.lower()
-    if ext in JUNK_EXT or p.name.lower() in ("systems.txt",):
+    if ext in JUNK_EXT:
         return False
     return system.exts is None or ext in system.exts or ext in PLAYLIST_EXT or ext in (".bin", ".img", ".iso")
 

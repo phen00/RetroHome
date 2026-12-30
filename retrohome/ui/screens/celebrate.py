@@ -1,15 +1,15 @@
 """Full-screen celebration for Mythic / Platinum awards and level-ups."""
 import math
 
-
 from ...progression import AWARD_INFO, AWARD_MYTHIC, award_xp, badge_change, style_name, tier_style
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
 from .common import draw_icon_slot, url_image
 
 
 class Celebrate(Screen):
     opaque = False
+    lively = True
 
     def __init__(self, app, event):
         super().__init__(app)
@@ -34,19 +34,17 @@ class Celebrate(Screen):
             a1 = a0 + math.pi / n * 0.6
             pts = [(cx, cy), (cx + 1400 * math.cos(a0), cy + 1400 * math.sin(a0)),
                    (cx + 1400 * math.cos(a1), cy + 1400 * math.sin(a1))]
-            gfx.draw.polygon(surf, color + (26,), pts)
+            gfx.draw.polygon(surf, (*color, 26), pts)
         s.blit(surf, (0, 0))
 
     def draw(self, s):
         appear = min(1.0, self.t / 0.5)
-        dim = gfx.layer((gfx.W, gfx.H))
-        dim.fill((2, 4, 12, int(225 * appear)))
-        s.blit(dim, (0, 0))
+        gfx.dim(s, (2, 4, 12, int(225 * appear)))
         center = (gfx.W // 2, 300)
         ev = self.ev
         if ev["kind"] == "award":
             info = AWARD_INFO[ev["award"]]
-            col = gfx._hue(self.t * 0.2 + 0.85, 0.5, 1.0) if ev["award"] == AWARD_MYTHIC else info["color"]
+            col = gfx.hue(self.t * 0.2 + 0.85, 0.5, 1.0) if ev["award"] == AWARD_MYTHIC else info["color"]
             self._rays(s, center, col)
             pop = 1 + 0.15 * math.sin(min(1, self.t * 2) * math.pi)
             gfx.award_emblem(s, center, ev["award"], int(190 * pop * appear) or 1, self.app.t)
@@ -62,7 +60,7 @@ class Celebrate(Screen):
         else:
             st = tier_style(ev["new"])
             self._rays(s, center, st["colors"][2])
-            gfx.level_badge(s, center, ev["new"], int(170 * appear) or 1, self.app.t)
+            gfx.level_badge(s, center, ev["new"], int(170 * appear) or 1)
             gfx.blit_text(s, "LEVEL UP", (gfx.W // 2, 455), 60, gfx.TEXT, True, anchor="center")
             change = badge_change(ev["old"], ev["new"])
             sub = {"frame": f"New frame unlocked: {style_name(ev['new'])}!",

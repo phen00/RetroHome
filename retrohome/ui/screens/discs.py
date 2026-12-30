@@ -4,7 +4,8 @@ from pathlib import Path
 
 from ...paths import cache_dir
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
+from ..widgets import panel, row_box
 from .common import tile_surface
 
 
@@ -46,24 +47,18 @@ class DiscPicker(Screen):
             self.app.launch(self.game, disc_path=path)
 
     def draw(self, s):
-        dim = gfx.layer((gfx.W, gfx.H))
-        dim.fill((0, 0, 0, 175))
-        s.blit(dim, (0, 0))
+        gfx.dim(s, (0, 0, 0, 175))
         n = len(self.options)
         h = 150 + n * 66
         box = (gfx.W // 2 - 360, gfx.H // 2 - h // 2, 720, h)
-        gfx.rrect(s, (24, 32, 58), box, 18)
+        panel(s, box)
         bx, by = box[0], box[1]
         s.blit(tile_surface(self.app, self.game, 80, 12), (bx + 30, by + 28))
         gfx.blit_text(s, "Choose a disc", (bx + 128, by + 34), 16, gfx.ACCENT_HI, True)
         gfx.blit_text(s, self.game.display_title, (bx + 128, by + 56), 28, gfx.TEXT, True, max_w=560)
         y = by + 130
         for i, (label, detail, _) in enumerate(self.options):
-            r = (bx + 30, y, 660, 56)
-            sel = i == self.sel
-            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 12)
-            if sel:
-                gfx.glow_border(s, r, 12, self.app.t)
+            row_box(s, (bx + 30, y, 660, 56), i == self.sel, self.app.t, 12)
             gfx.blit_text(s, label, (bx + 50, y + 8), 20, gfx.TEXT, True)
             gfx.blit_text(s, detail, (bx + 50, y + 33), 14, gfx.TEXT_DIM, max_w=620)
             y += 66

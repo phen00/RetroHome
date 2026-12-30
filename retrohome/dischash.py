@@ -22,7 +22,7 @@ class _Disc:
     """Reads 2048-byte logical sectors from an image."""
 
     def __init__(self, path: Path):
-        self.f = open(path, "rb")
+        self.f = open(path, "rb")       # noqa: SIM115 - closed by close()
         self.cso = None
         head = self.f.read(16)
         if head[:4] == b"CISO":
@@ -37,7 +37,7 @@ class _Disc:
     def _open_cso(self, head):
         self.f.seek(0)
         hdr = self.f.read(24)
-        _, hsize, total, bsize, ver, align = struct.unpack("<4sIQIBB", hdr[:22])
+        _, _, total, bsize, _, align = struct.unpack("<4sIQIBB", hdr[:22])
         if bsize != 2048:
             raise DiscError("unsupported CSO block size")
         n = total // bsize + 1
@@ -79,8 +79,8 @@ class _Disc:
             raise DiscError("not an ISO9660 disc")
         lba, size = struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0]
         parts = [p for p in re.split(r"[\\/]", path) if p]
-        for depth, want in enumerate(parts):
-            want = want.upper()
+        for part in parts:
+            want = part.upper()
             found = None
             data = self.read(lba, min(size, 1024 * 1024))
             pos = 0

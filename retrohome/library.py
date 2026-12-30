@@ -1,6 +1,7 @@
 """Library + RetroAchievements state shared by the UI screens."""
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import progression
@@ -16,6 +17,7 @@ class Library:
         self.by_system = {}
         self.all = []
         self.by_id = {}
+        self._by_ra = (-1, {})    # (version, {RetroAchievements game id: Game})
         self.scanning = False
         self.scan_status = ""
         self.version = 0          # bumps when contents change
@@ -46,6 +48,17 @@ class Library:
             self.scanning = False
             self.scan_status = f"Scan failed: {e}"
         self.tasks.submit(work, callback=done, error=fail)
+
+    @property
+    def by_ra(self) -> dict:
+        """{RetroAchievements game id: Game} for every matched game."""
+        if self._by_ra[0] != self.version:
+            self._by_ra = (self.version, {g.ra_game_id: g for g in reversed(self.all) if g.ra_game_id})
+        return self._by_ra[1]
+
+    def counts_by_console(self) -> dict:
+        """{RetroAchievements console id: number of games here}."""
+        return Counter(g.system.ra for g in self.all if g.system.ra)
 
     def visible(self, only_ra=False):
         """Games to show: only ones with a RetroAchievements set when only_ra is on."""
@@ -95,6 +108,7 @@ class RAState:
         self.last_refresh = 0
         self.version = 0
         self._info = {}
+        self._times = {}          # ra game id -> {"beat", "complete", "master"} seconds
         self.prog = None          # progression.Progress
         self.awards = {}          # ra game id -> award key
         self.events = []          # celebrations waiting to be shown
@@ -113,14 +127,21 @@ class RAState:
         else:
             self.client = None
         self.profile, self.recent, self.completion = None, [], []
+        self.completion_by_id = {}
+        self.in_progress, self.completed = [], []       # from completion, latest activity first
         self.loading = False        # a request for the previous account is ignored when it returns
         self.progress.clear()
+        self._progress_ts.clear()
         self.prog = None
         self.awards = {}
         self.events = []
         self.error = ""
 
     # ------------------------------------------------------------ tracker
+    def progress_age(self, ra_id) -> float:
+        """When a game's progress was last fetched (0: never)."""
+        return self._progress_ts.get(ra_id, 0)
+
     def refresh(self, force=False):
         if not self.client or self.loading:
             return
@@ -150,6 +171,11 @@ class RAState:
                 self.loading = False
                 return
             self.profile, self.recent, self.completion = res
+            self.completion_by_id = {int(c.get("GameID") or 0): c for c in self.completion}
+            latest = sorted((c for c in self.completion if int(c.get("MaxPossible") or 0)),
+                            key=lambda c: c.get("MostRecentAwardedDate") or "", reverse=True)
+            self.in_progress = [c for c in latest if int(c.get("NumAwarded") or 0) < int(c["MaxPossible"])]
+            self.completed = [c for c in latest if int(c.get("NumAwarded") or 0) >= int(c["MaxPossible"])]
             self.recent.sort(key=lambda a: a.get("Date", ""), reverse=True)
             self._update_progression()
             if self.on_progress:
@@ -171,12 +197,10 @@ class RAState:
     def _update_progression(self):
         self.prog = progression.compute(self.profile, self.completion)
         awards, titles = {}, {}
-        for c in self.completion:
-            a = progression.award_from_ra(c.get("HighestAwardKind"), int(c.get("NumAwarded") or 0),
-                                          int(c.get("NumAwardedHardcore") or 0), int(c.get("MaxPossible") or 0))
+        for gid, c in self.completion_by_id.items():
+            a = progression.entry_award(c)
             if a:
-                awards[int(c.get("GameID") or 0)] = a
-                titles[int(c.get("GameID") or 0)] = c
+                awards[gid], titles[gid] = a, c
         self.awards = awards
         # Celebrate anything new since the last snapshot we saved for this user.
         snap = self.config.get("ra_snapshot") or {}
@@ -207,17 +231,17 @@ class RAState:
             self._pending.add(ra_id)
             client = self.client
 
-            def done(data, rid=ra_id):
-                self._pending.discard(rid)
-                if isinstance(data, dict):
-                    self.progress[rid] = data
-                    self._progress_ts[rid] = time.time()
-                    self._info.setdefault(rid, data)
+            def done(data):
+                self._pending.discard(ra_id)
+                if client is self.client and isinstance(data, dict):    # else: account changed meanwhile
+                    self.progress[ra_id] = data
+                    self._progress_ts[ra_id] = time.time()
+                    self._info.setdefault(ra_id, data)
                     self.version += 1
 
-            def fail(e, rid=ra_id):
-                self._pending.discard(rid)
-                self._progress_ts[rid] = time.time() - 480  # retry in ~2 min
+            def fail(e):
+                self._pending.discard(ra_id)
+                self._progress_ts[ra_id] = time.time() - 480  # retry in ~2 min
             self.tasks.submit(client.game_progress, ra_id, callback=done, error=fail)
         return self.progress.get(ra_id)
 
@@ -225,7 +249,7 @@ class RAState:
     def _load_matches(self):
         if self._matches is None:
             try:
-                with open(self._match_path, "r", encoding="utf-8") as f:
+                with open(self._match_path, encoding="utf-8") as f:
                     self._matches = json.load(f)
             except (OSError, ValueError):
                 self._matches = {}
@@ -266,9 +290,7 @@ class RAState:
                 self.match_status = f"Matching achievements {i + 1}/{len(games)}"
                 try:
                     m = client.match(g)
-                except RAError:
-                    m = None
-                except Exception:  # noqa: BLE001 - never let one bad file stop matching
+                except Exception:       # never let one bad file stop matching
                     m = None
                 if m:
                     self.tasks.call_soon(self._apply_match, g, m, on_match)
@@ -302,6 +324,14 @@ class RAState:
         if on_match:
             on_match(game)
 
+    def game_times(self, ra_id):
+        """How long the game usually takes ({} until known); fetched once per game."""
+        if self.client and ra_id and ra_id not in self._times:
+            self._times[ra_id] = {}
+            self.tasks.submit(self.client.game_times, ra_id,
+                              callback=lambda t: self._times.__setitem__(ra_id, t), error=lambda e: None)
+        return self._times.get(ra_id) or {}
+
     def _game_info(self, game):
         """Worker-thread helper: cached API_GetGame for a matched game."""
         if not self.client or not game.ra_game_id:
@@ -330,7 +360,4 @@ class RAState:
 
     def library_completion(self, game):
         """Completion entry from the tracker list for a game, if present."""
-        for c in self.completion:
-            if c.get("GameID") == game.ra_game_id:
-                return c
-        return None
+        return self.completion_by_id.get(game.ra_game_id)

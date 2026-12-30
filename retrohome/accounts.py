@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
-from .net import _ctx
+from .net import SSL_CONTEXT
 
 API = "/api/v1"
 
@@ -53,11 +53,15 @@ def check_pin(pin: str, stored: str) -> bool:
 
 # ---------------------------------------------------------------- online
 class AccountError(Exception):
-    pass
+    """Something to tell the player. `signed_out` means the server no longer accepts our session."""
+
+    def __init__(self, msg, signed_out=False):
+        super().__init__(msg)
+        self.signed_out = signed_out
 
 
 def _is_local_host(host: str) -> bool:
-    if host in ("localhost",) or host.endswith(".local") or host.endswith(".lan"):
+    if host == "localhost" or host.endswith((".local", ".lan")):
         return True
     try:
         ip = ipaddress.ip_address(host)
@@ -96,7 +100,7 @@ class OnlineClient:
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=_ctx) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
             try:
@@ -104,7 +108,7 @@ class OnlineClient:
             except (ValueError, AttributeError, OSError):
                 msg = None
             if e.code == 401:
-                raise AccountError(msg or "Signed out - please sign in again.") from None
+                raise AccountError(msg or "Signed out - please sign in again.", bool(self.token)) from None
             raise AccountError(msg or f"Server error ({e.code}).") from None
         except OSError as e:
             raise AccountError(f"Can't reach the server ({getattr(e, 'reason', e)}).") from None
@@ -112,9 +116,6 @@ class OnlineClient:
             return json.loads(raw.decode()) if raw else {}
         except ValueError:
             raise AccountError("The server sent something unexpected.") from None
-
-    def health(self):
-        return self._req("GET", "/health")
 
     def register(self, email, password, display_name=""):
         res = self._req("POST", "/auth/register", {"email": email, "password": password,
@@ -136,9 +137,6 @@ class OnlineClient:
         finally:
             self.token = ""
 
-    def me(self):
-        return self._req("GET", "/me")
-
     def push_stats(self, stats: dict):
         return self._req("PUT", "/me/stats", stats)
 
@@ -147,9 +145,6 @@ class OnlineClient:
 
     def put_library(self, data: dict):
         return self._req("PUT", "/me/library", data)
-
-    def leaderboard(self, limit=50):
-        return self._req("GET", f"/leaderboard?limit={int(limit)}")
 
 
 def merge_library(local: dict, remote: dict) -> dict:

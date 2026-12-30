@@ -1,8 +1,10 @@
 """On-screen keyboard (gamepad friendly, physical typing works too)."""
+import contextlib
+
 import pygame
 
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
 
 ROWS_LOWER = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm_.@"]
 ROWS_UPPER = ["!#$%&*()+=", "QWERTYUIOP", "ASDFGHJKL/", "ZXCVBNM:,?"]
@@ -42,12 +44,8 @@ class Keyboard(Screen):
             if e.key == pygame.K_BACKSPACE:
                 self.value = self.value[:-1]
             elif e.key == pygame.K_v and (e.mod & pygame.KMOD_CTRL):
-                try:
-                    clip = pygame.scrap.get_text() if hasattr(pygame.scrap, "get_text") else ""
-                    if clip:
-                        self.value += clip.strip()
-                except Exception:  # noqa: BLE001
-                    pass
+                with contextlib.suppress(pygame.error):     # nothing to paste
+                    self.value += (pygame.scrap.get_text() or "").strip()
 
     def on_action(self, a):
         rows = self._rows()
@@ -94,9 +92,7 @@ class Keyboard(Screen):
             self.c = min(self.c, len(rows[self.r]) - 1)
 
     def draw(self, s):
-        dim = gfx.layer((gfx.W, gfx.H))
-        dim.fill((0, 0, 0, 200))
-        s.blit(dim, (0, 0))
+        gfx.dim(s, (0, 0, 0, 200))
         gfx.blit_text(s, self.title, (gfx.W // 2, 90), 30, gfx.TEXT, True, anchor="center")
         if self.hint:
             gfx.blit_text(s, self.hint, (gfx.W // 2, 128), 18, gfx.TEXT_DIM, anchor="center", max_w=1000)
@@ -120,20 +116,20 @@ class Keyboard(Screen):
                 r = pygame.Rect(x + ci * (key_w + gap), y0 + ri * (key_h + gap), key_w, key_h)
                 sel = (ri, ci) == (self.r, self.c)
                 gfx.rrect(s, gfx.TEXT if sel else (255, 255, 255, 26), r, 12)
-                gfx.blit_text(s, ch, r.center, 28, (10, 14, 30) if sel else gfx.TEXT, True, anchor="center")
+                gfx.blit_text(s, ch, r.center, 28, gfx.INK if sel else gfx.TEXT, True, anchor="center")
         # special row
         widths = [180, 380, 180, 180]
         total = sum(widths) + gap * 3
         x = (gfx.W - total) // 2
         y = y0 + len(rows) * (key_h + gap)
-        for ci, (k, w) in enumerate(zip(SPECIAL, widths)):
+        for ci, (k, w) in enumerate(zip(SPECIAL, widths, strict=True)):
             r = pygame.Rect(x, y, w, key_h)
             sel = (len(rows), ci) == (self.r, self.c)
             col = gfx.TEXT if sel else ((0, 112, 209, 200) if k == "Done" else (255, 255, 255, 26))
             if k == "Shift" and self.shift and not sel:
                 col = (255, 255, 255, 70)
             gfx.rrect(s, col, r, 12)
-            gfx.blit_text(s, k, r.center, 22, (10, 14, 30) if sel else gfx.TEXT, True, anchor="center")
+            gfx.blit_text(s, k, r.center, 22, gfx.INK if sel else gfx.TEXT, True, anchor="center")
             x += w + gap
 
     def hints(self):

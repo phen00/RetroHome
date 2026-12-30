@@ -4,8 +4,6 @@ Actions use Xbox-style positions (a = bottom face button, b = right, x = left, y
 start = the right-hand centre button, select = the left-hand one, guide = home/PS button).
 """
 
-FAMILIES = ("xbox", "xbox360", "playstation", "ps5", "nintendo", "stadia", "steam")
-
 
 def family_from_name(name: str) -> str:
     n = (name or "").lower()

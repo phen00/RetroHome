@@ -1,4 +1,4 @@
-"""RetroHome levels, prestige styles and game awards.
+"""RetroHome levels, level crests and game awards.
 
 XP is built from your RetroAchievements record so it can't be farmed locally:
 
@@ -23,7 +23,6 @@ from dataclasses import dataclass
 LEVEL_EXP = 1.9
 LEVEL_K = 10
 CURVE_VERSION = 3     # bump when the curve changes so the jump isn't celebrated as a level-up
-PRESTIGE_EVERY = 50
 
 AWARD_MYTHIC = "mythic"
 AWARD_PLATINUM = "platinum"
@@ -46,6 +45,46 @@ def award_from_ra(kind: str, num_awarded=0, num_hc=0, total=0) -> str:
     return ""
 
 
+def entry_award(c: dict) -> str:
+    """Award for an entry of the completion list."""
+    return award_from_ra(c.get("HighestAwardKind"), int(c.get("NumAwarded") or 0),
+                         int(c.get("NumAwardedHardcore") or 0), int(c.get("MaxPossible") or 0))
+
+
+def earned(a: dict) -> str:
+    """When an achievement was unlocked ("" if it wasn't)."""
+    return a.get("DateEarnedHardcore") or a.get("DateEarned") or ""
+
+
+@dataclass
+class Tally:
+    """How far along one game is."""
+    got: int = 0
+    got_hc: int = 0
+    total: int = 0
+    points: int = 0
+    points_total: int = 0
+    award: str = ""
+
+    @property
+    def frac(self):
+        return self.got / self.total if self.total else 0.0
+
+    @property
+    def complete(self):
+        return bool(self.total) and self.got >= self.total
+
+
+def tally(prog: dict) -> Tally:
+    """Count up a game's progress (API_GetGameInfoAndUserProgress)."""
+    achs = list((prog.get("Achievements") or {}).values())
+    mine = [a for a in achs if earned(a)]
+    got, hc = len(mine), sum(1 for a in mine if a.get("DateEarnedHardcore"))
+    return Tally(got, hc, len(achs), sum(int(a.get("Points") or 0) for a in mine),
+                 sum(int(a.get("Points") or 0) for a in achs),
+                 award_from_ra(prog.get("HighestAwardKind"), got, hc, len(achs)))
+
+
 def award_xp(award: str, set_size: int) -> int:
     info = AWARD_INFO.get(award)
     return info["base"] + info["per"] * max(0, int(set_size)) if info else 0
@@ -53,7 +92,7 @@ def award_xp(award: str, set_size: int) -> int:
 
 def xp_for_level(level: int) -> int:
     """Total XP needed to reach `level` (level 1 = 0 XP)."""
-    return int(round(LEVEL_K * max(0, level - 1) ** LEVEL_EXP))
+    return round(LEVEL_K * max(0, level - 1) ** LEVEL_EXP)
 
 
 def level_for_xp(xp: int) -> int:
@@ -71,16 +110,11 @@ class Progress:
     level: int
     into: int          # XP earned inside the current level
     need: int          # XP span of the current level
-    breakdown: dict
     awards: dict       # award -> count
 
     @property
     def frac(self):
         return self.into / self.need if self.need else 0
-
-    @property
-    def prestige(self):
-        return self.level // FRAME_EVERY
 
 
 def compute(profile: dict, completion: list) -> Progress:
@@ -88,25 +122,17 @@ def compute(profile: dict, completion: list) -> Progress:
     hc = int(p.get("TotalPoints") or 0)
     sc = int(p.get("TotalSoftcorePoints") or 0)
     true = int(p.get("TotalTruePoints") or 0)
-    parts = {
-        "Hardcore points": hc * 10,
-        "Softcore points": sc * 4,
-        "Rarity bonus": max(0, true - hc) * 6,
-    }
+    xp = hc * 10 + sc * 4 + max(0, true - hc) * 6
     award_counts = {AWARD_MYTHIC: 0, AWARD_PLATINUM: 0}
-    award_xp_total = 0
     for c in completion or []:
         size = int(c.get("MaxPossible") or 0)
-        a = award_from_ra(c.get("HighestAwardKind"), int(c.get("NumAwarded") or 0),
-                          int(c.get("NumAwardedHardcore") or 0), size)
+        a = entry_award(c)
         if a:
             award_counts[a] += 1
-            award_xp_total += award_xp(a, size)
-    parts["Game awards"] = award_xp_total
-    xp = sum(parts.values())
+            xp += award_xp(a, size)
     lv = level_for_xp(xp)
     base = xp_for_level(lv)
-    return Progress(xp, lv, xp - base, xp_for_level(lv + 1) - base, parts, award_counts)
+    return Progress(xp, lv, xp - base, xp_for_level(lv + 1) - base, award_counts)
 
 
 # ---------------------------------------------------------------- badge styles
@@ -130,9 +156,6 @@ PALETTE = [
 COLOUR_NAMES = ["Steel", "Emerald", "Sapphire", "Amethyst", "Amber"]
 FRAME_NAMES = ["Shield", "Finned", "Bladed", "Winged", "Great Wings"]
 GEM_COLOURS = [(120, 235, 120), (90, 225, 255), (205, 125, 255), (255, 165, 60), (255, 85, 95)]
-INSIGNIA_NAMES = ["One chevron", "Two chevrons", "Three chevrons", "Star"]
-
-PRESTIGE_EVERY = COLOUR_EVERY   # a "new look" happens at least this often
 
 
 def roman(n: int) -> str:
@@ -153,8 +176,7 @@ def tier_style(level: int) -> dict:
     gem = era - 4 if era >= 5 else 0
     return dict(level=level, colour=colour, era=era, step=step, gem=gem,
                 gem_colour=GEM_COLOURS[(gem - 1) % len(GEM_COLOURS)] if gem else None,
-                frame=min(era, 4), laurel=era >= 10, colors=PALETTE[colour],
-                tier=level // COLOUR_EVERY, prismatic=False, stars=0)
+                frame=min(era, 4), laurel=era >= 10, colors=PALETTE[colour])
 
 
 def style_name(level: int) -> str:

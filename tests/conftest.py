@@ -207,19 +207,7 @@ class Driver:
         app.tasks.submit = lambda *a, **k: self.jobs.append(submit(*a, **k)) or self.jobs[-1]
 
     def step(self, dt=1 / 60):
-        app = self.app
-        app.t += dt
-        app.images.new_frame()
-        app.tasks.pump()
-        app._maybe_celebrate()
-        app._watch_friends()
-        if app.top:
-            app.top.update(dt)
-        for scr in app.stack:
-            scr.draw(app.canvas)
-        if app.top:
-            app.draw_hints(app.canvas, app.top.hints())
-        app.draw_toasts(app.canvas, dt)
+        self.app.frame(dt)
 
     def settle(self, until=None, secs=6.0):
         """Run until background work is done (or `until()` is true)."""

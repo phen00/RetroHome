@@ -62,9 +62,7 @@ def ra_hash(method: str, path: Path):
     if data is None:
         return None
     if method == "nes":
-        if data[:4] == b"NES\x1a":
-            data = data[16:]
-        elif data[:4] == b"FDS\x1a":
+        if data[:4] == b"NES\x1a" or data[:4] == b"FDS\x1a":
             data = data[16:]
     elif method == "snes":
         if len(data) % 0x2000 == 512:

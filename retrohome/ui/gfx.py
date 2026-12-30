@@ -1,19 +1,24 @@
 """Drawing helpers: theme, fonts, cached text, images and shapes.
 
-Resolution independence: every screen lays out in a fixed 1280x800 logical space, but all
-drawing goes through `Layer` objects that hold a real surface at K times that size (K = the
-display's pixel density relative to 1280x800). Text, shapes and images are rasterised at the
-real resolution, so the UI is sharp on a 1440p/4K monitor and identical on a Steam Deck (K=1).
+Resolution independence: every screen lays out in logical pixels (800 tall, see App._layout), but
+all drawing goes through `Layer` objects that hold a real surface at K times that size (K = the
+display's pixel density). Text, shapes and images are rasterised at the real resolution, so the UI
+is sharp on a 1440p/4K monitor and identical on a Steam Deck (K=1).
+
+pygame draws hard-edged shapes. `rrect`, `disc` and `sprite` draw them larger, scale them down for
+smooth edges, and keep the result, so a panel costs one blit per frame.
 """
+import colorsys
+import hashlib
 import math
-import threading
 from collections import OrderedDict
 from pathlib import Path
 
 import pygame
 
 from .. import net
-from ..paths import cache_dir
+from ..paths import cache_dir, resource
+from ..progression import AWARD_INFO, AWARD_MYTHIC, tier_style
 
 W, H = 1280, 800
 K = 1.0          # real pixels per logical pixel (set by the app from the window size)
@@ -31,23 +36,66 @@ ACCENT_HI = (64, 160, 255)
 GOLD = (240, 190, 60)
 GREEN = (70, 200, 120)
 RED = (230, 80, 80)
+INK = (10, 14, 30)            # text on a light button
+
+SMOOTH = 4                    # shapes are drawn this many times larger, then scaled down
+MB = 1 << 20
+
+
+class SurfaceCache:
+    """Remembers rendered surfaces, dropping the least recently used beyond a memory budget."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.used = 0
+        self._items = OrderedDict()     # key -> (surface, bytes)
+
+    def get(self, key):
+        hit = self._items.get(key)
+        if hit is None:
+            return None
+        self._items.move_to_end(key)
+        return hit[0]
+
+    def put(self, key, surf):
+        self.discard(key)
+        w, h = _real(surf).get_size()
+        size = w * h * 4
+        self._items[key] = (surf, size)
+        self.used += size
+        while self.used > self.budget and len(self._items) > 1:
+            _, (_, freed) = self._items.popitem(last=False)
+            self.used -= freed
+        return surf
+
+    def discard(self, key):
+        old = self._items.pop(key, None)
+        if old:
+            self.used -= old[1]
+
+    def clear(self):
+        self._items.clear()
+        self.used = 0
+
+    def __len__(self):
+        return len(self._items)
 
 
 # ---- scaled surfaces ---------------------------------------------------
 def _sp(p, k):
-    return (int(round(p[0] * k)), int(round(p[1] * k)))
+    return round(p[0] * k), round(p[1] * k)
 
 
 def _srect(r, k):
-    r = pygame.Rect(r) if not isinstance(r, pygame.Rect) else r
-    x0, y0 = int(round(r.x * k)), int(round(r.y * k))
-    x1, y1 = int(round((r.x + r.w) * k)), int(round((r.y + r.h) * k))
+    r = pygame.Rect(r)
+    x0, y0 = round(r.x * k), round(r.y * k)
+    x1, y1 = round((r.x + r.w) * k), round((r.y + r.h) * k)
     return pygame.Rect(x0, y0, max(0, x1 - x0), max(0, y1 - y0))
 
 
 class Layer:
     """A surface addressed in logical pixels but stored at real resolution."""
-    __slots__ = ("real", "k")
+    __slots__ = ("k", "real")
 
     def __init__(self, real, k=None):
         self.real = real
@@ -56,7 +104,7 @@ class Layer:
     # size in logical pixels
     def get_size(self):
         w, h = self.real.get_size()
-        return (int(round(w / self.k)), int(round(h / self.k)))
+        return round(w / self.k), round(h / self.k)
 
     def get_width(self):
         return self.get_size()[0]
@@ -71,17 +119,15 @@ class Layer:
         return r
 
     def blit(self, src, dest, area=None, special_flags=0):
-        pos = _sp((dest[0], dest[1]), self.k)
+        surf = src
         if isinstance(src, Layer):
             surf = src.real
             if abs(src.k - self.k) > 1e-6:   # stale layer from an old scale: resize it
-                w, h = src.get_size()
-                surf = pygame.transform.smoothscale(surf, _sp((w, h), self.k))
-        else:                                # raw surface: treat as logical size
+                surf = pygame.transform.smoothscale(surf, _sp(src.get_size(), self.k))
+        elif self.k != 1:                    # raw surface: treat as logical size
             w, h = src.get_size()
-            surf = pygame.transform.smoothscale(src, (max(1, int(w * self.k)), max(1, int(h * self.k)))) \
-                if self.k != 1 else src
-        return self.real.blit(surf, pos, special_flags=special_flags)
+            surf = pygame.transform.smoothscale(src, (max(1, int(w * self.k)), max(1, int(h * self.k))))
+        return self.real.blit(surf, _sp(dest, self.k), special_flags=special_flags)
 
     def fill(self, color, rect=None):
         self.real.fill(color, _srect(rect, self.k) if rect is not None else None)
@@ -95,15 +141,15 @@ class Layer:
     def copy(self):
         return Layer(self.real.copy(), self.k)
 
-    def convert_alpha(self):
-        return self
-
 
 def layer(size, alpha=True):
     w, h = size
-    real = pygame.Surface((max(1, int(math.ceil(w * K))), max(1, int(math.ceil(h * K)))),
-                          pygame.SRCALPHA if alpha else 0)
+    real = pygame.Surface((max(1, math.ceil(w * K)), max(1, math.ceil(h * K))), pygame.SRCALPHA if alpha else 0)
     return Layer(real, K)
+
+
+def _real(surf):
+    return surf.real if isinstance(surf, Layer) else surf
 
 
 def _target(dst):
@@ -111,22 +157,22 @@ def _target(dst):
 
 
 def _w(width, k):
-    return 0 if not width else max(1, int(round(width * k)))
+    return max(1, round(width * k)) if width else 0
 
 
 class _Draw:
-    """pygame.draw with logical coordinates (works on Layers and plain surfaces)."""
+    """pygame.draw with logical coordinates (works on Layers and plain surfaces). Hard edges: use
+    rrect / disc / sprite for anything with curves or slopes that goes straight on screen."""
 
     @staticmethod
     def rect(dst, color, rect, width=0, border_radius=0):
         t, k = _target(dst)
-        return pygame.draw.rect(t, color, _srect(rect, k), _w(width, k),
-                                border_radius=int(round(border_radius * k)))
+        return pygame.draw.rect(t, color, _srect(rect, k), _w(width, k), border_radius=round(border_radius * k))
 
     @staticmethod
     def circle(dst, color, center, radius, width=0):
         t, k = _target(dst)
-        return pygame.draw.circle(t, color, _sp(center, k), max(1, int(round(radius * k))), _w(width, k))
+        return pygame.draw.circle(t, color, _sp(center, k), max(1, round(radius * k)), _w(width, k))
 
     @staticmethod
     def polygon(dst, color, points, width=0):
@@ -148,44 +194,44 @@ draw = _Draw()
 
 
 # ---- fonts -------------------------------------------------------------
-_FONT_NAMES = ["Inter", "Segoe UI", "SF Pro Display", "Noto Sans", "Cantarell", "Ubuntu",
-               "DejaVu Sans", "Liberation Sans", "Arial"]
+# Inter ships with RetroHome (assets/fonts), so text looks the same everywhere and symbols such as
+# arrows and ticks are always there: SteamOS's own font showed them as empty boxes.
 _fonts = {}
-_font_name = None
+_text_cache = OrderedDict()
 
 
 def font(size, bold=False):
     """Real-resolution font for a logical size."""
-    global _font_name
-    key = (size, bold, K)
+    key = (size, bold)
     f = _fonts.get(key)
-    if f:
-        return f
-    if _font_name is None:
-        _font_name = ""
-        avail = set(pygame.font.get_fonts())
-        for n in _FONT_NAMES:
-            k = n.lower().replace(" ", "")
-            if k in avail:
-                _font_name = k
-                break
-    px = max(6, int(round(size * K)))
-    try:
-        f = pygame.font.SysFont(_font_name, px, bold=bold) if _font_name else pygame.font.Font(None, int(px * 1.3))
-    except Exception:  # noqa: BLE001
-        f = pygame.font.Font(None, int(px * 1.3))
-        f.set_bold(bold)
-    _fonts[key] = f
+    if f is None:
+        px = max(6, round(size * K))
+        path = resource("assets", "fonts", "Inter-SemiBold.ttf" if bold else "Inter-Regular.ttf")
+        try:
+            f = pygame.font.Font(str(path), px)
+        except (OSError, pygame.error):          # font files missing: pygame's own font still works
+            f = pygame.font.Font(None, int(px * 1.3))
+            f.set_bold(bold)
+        _fonts[key] = f
     return f
 
 
 def measure(s, size=20, bold=False):
     """(width, height) of text in logical pixels."""
     w, h = font(size, bold).size(s)
-    return (int(math.ceil(w / K)), int(math.ceil(h / K)))
+    return math.ceil(w / K), math.ceil(h / K)
 
 
-_text_cache = OrderedDict()
+def _ellipsize(s, size, bold, max_w):
+    """The longest start of s that fits in max_w with an ellipsis after it."""
+    lo, hi = 0, len(s)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if measure(s[:mid].rstrip() + "…", size, bold)[0] <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return s[:lo].rstrip() + "…"
 
 
 def text(s, size=20, color=TEXT, bold=False, max_w=None):
@@ -195,12 +241,8 @@ def text(s, size=20, color=TEXT, bold=False, max_w=None):
     if surf is not None:
         _text_cache.move_to_end(key)
         return surf
-    s2 = s
-    if max_w and measure(s2, size, bold)[0] > max_w:
-        while s2 and measure(s2 + "…", size, bold)[0] > max_w:
-            s2 = s2[:-1]
-        s2 = s2.rstrip() + "…"
-    surf = Layer(font(size, bold).render(s2, True, color), K)
+    shown = _ellipsize(s, size, bold, max_w) if max_w and measure(s, size, bold)[0] > max_w else s
+    surf = Layer(font(size, bold).render(shown, True, color), K)
     _text_cache[key] = surf
     if len(_text_cache) > 2000:
         _text_cache.popitem(last=False)
@@ -215,24 +257,20 @@ def blit_text(dst, s, pos, size=20, color=TEXT, bold=False, max_w=None, anchor="
 
 
 def wrap(s, size, max_w, bold=False, max_lines=3):
-    words, lines, cur = s.split(), [], ""
-    for w in words:
-        t = (cur + " " + w).strip()
-        if measure(t, size, bold)[0] <= max_w:
-            cur = t
+    """Split text into at most max_lines lines of max_w; the last one gets an ellipsis if cut short."""
+    lines, cur = [], ""
+    for word in s.split():
+        longer = f"{cur} {word}".strip()
+        if cur and measure(longer, size, bold)[0] > max_w:
+            lines.append(cur)
+            cur = word
         else:
-            if cur:
-                lines.append(cur)
-            cur = w
-        if len(lines) == max_lines:
-            break
-    if cur and len(lines) < max_lines:
+            cur = longer
+    if cur:
         lines.append(cur)
-    if len(lines) == max_lines and " ".join(lines) != " ".join(words):
-        last = lines[-1]
-        while last and measure(last + "…", size, bold)[0] > max_w:
-            last = last[:-1]
-        lines[-1] = last + "…"
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = _ellipsize(lines[-1] + " ", size, bold, max_w)
     return lines
 
 
@@ -246,29 +284,90 @@ def set_view(k, w=None, h=None):
     K, W, H = k, w, h
     _fonts.clear()
     _text_cache.clear()
+    _shapes.clear()
     return True
 
 
-def set_scale(k):
-    return set_view(k)
-
-
 # ---- shapes ------------------------------------------------------------
+_shapes = SurfaceCache(48 * MB)
+
+
+def _corner(r, color, width):
+    """A smooth full circle of radius r (real px); its quarters become a box's corners."""
+    big = r * SMOOTH
+    s = pygame.Surface((big * 2, big * 2), pygame.SRCALPHA)
+    s.fill((*color[:3], 0))         # same colour, transparent: no dark fringe when scaled down
+    pygame.draw.circle(s, color, (big, big), big)
+    if width and width < r:
+        pygame.draw.circle(s, (*color[:3], 0), (big, big), big - width * SMOOTH)
+    return pygame.transform.smoothscale(s, (r * 2, r * 2))
+
+
+def _round_box(w, h, radius, color, width=0):
+    """A smooth rounded box as a real-pixel surface (cached)."""
+    color = (*color[:3], color[3] if len(color) == 4 else 255)
+    r = max(0, min(radius, w // 2, h // 2))
+    key = ("box", w, h, r, color, width)
+    s = _shapes.get(key)
+    if s is not None:
+        return s
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    pygame.draw.rect(s, color, s.get_rect(), width)
+    if r:
+        c = _corner(r, color, width)
+        for x, y, qx, qy in ((0, 0, 0, 0), (w - r, 0, r, 0), (0, h - r, 0, r), (w - r, h - r, r, r)):
+            s.fill((0, 0, 0, 0), (x, y, r, r))
+            s.blit(c, (x, y), (qx, qy, r, r), special_flags=pygame.BLEND_RGBA_ADD)
+    return _shapes.put(key, s)
+
+
 def rrect(dst, color, rect, radius=12, width=0):
-    rect = pygame.Rect(rect)
-    if len(color) == 4 and color[3] < 255:
-        s = layer(rect.size)
-        draw.rect(s, color, s.get_rect(), width, border_radius=radius)
-        dst.blit(s, rect.topleft)
-    else:
-        draw.rect(dst, color, rect, width, border_radius=radius)
+    """A smooth rounded rectangle; with width, just its outline."""
+    t, k = _target(dst)
+    r = _srect(rect, k)
+    if r.w > 0 and r.h > 0:
+        t.blit(_round_box(r.w, r.h, round(radius * k), color, _w(width, k)), r)
+
+
+def disc(dst, color, center, radius, width=0):
+    """A smooth circle; with width, a ring."""
+    d = radius * 2
+    t, k = _target(dst)
+    side = max(2, round(d * k))
+    x, y = (center[0] - radius) * k, (center[1] - radius) * k
+    t.blit(_round_box(side, side, side // 2, color, _w(width, k)), (round(x), round(y)))
+
+
+def sprite(dst, key, center, size, paint):
+    """Any small drawing with smooth edges: paint(layer, size) draws it once, larger; it's cached under
+    `key`. Colours in it must be opaque."""
+    k = _target(dst)[1]
+    side = max(2, round(size * k))
+    full = ("sprite", key, side)
+    s = _shapes.get(full)
+    if s is None:
+        big = Layer(pygame.Surface((side * SMOOTH, side * SMOOTH), pygame.SRCALPHA), side * SMOOTH / size)
+        paint(big, size)
+        # averaging opaque shapes with empty (0,0,0,0) pixels gives premultiplied colours
+        s = _shapes.put(full, pygame.transform.smoothscale(big.real, (side, side)))
+    dst.blit(Layer(s, k), (center[0] - size / 2, center[1] - size / 2), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+
+def dim(dst, color):
+    """Darken everything drawn so far: color's alpha is how much of it covers the picture."""
+    a = color[3] / 255
+    keep = int(255 * (1 - a))
+    real = _target(dst)[0]
+    real.fill((keep, keep, keep), special_flags=pygame.BLEND_RGB_MULT)
+    if any(color[:3]):
+        real.fill(tuple(int(c * a) for c in color[:3]), special_flags=pygame.BLEND_RGB_ADD)
 
 
 def glow_border(dst, rect, radius=14, t=0.0):
-    rect = pygame.Rect(rect)
-    pulse = 0.65 + 0.35 * math.sin(t * 3.0)
+    """The pulsing outline around whatever is selected."""
+    pulse = 0.65 + 0.35 * round(math.sin(t * 3.0) * 12) / 12      # few steps, so they can be cached
     c = (int(255 * pulse), int(255 * pulse), 255)
-    draw.rect(dst, c, rect.inflate(8, 8), 3, border_radius=radius + 4)
+    rrect(dst, c, pygame.Rect(rect).inflate(8, 8), radius + 4, 3)
 
 
 def progress_bar(dst, rect, frac, fg=ACCENT_HI, bg=(255, 255, 255, 40), radius=None):
@@ -277,20 +376,21 @@ def progress_bar(dst, rect, frac, fg=ACCENT_HI, bg=(255, 255, 255, 40), radius=N
     rrect(dst, bg, rect, radius)
     frac = max(0.0, min(1.0, frac))
     if frac > 0:
-        w = max(rect.h, int(rect.w * frac))
-        rrect(dst, fg, (rect.x, rect.y, w, rect.h), radius)
+        rrect(dst, fg, (rect.x, rect.y, max(rect.h, int(rect.w * frac)), rect.h), radius)
 
 
 def _grad(size, a, b, vertical):
-    w, h = size
-    rw, rh = max(1, int(math.ceil(w * K))), max(1, int(math.ceil(h * K)))
-    n = rh if vertical else rw
-    s = pygame.Surface((1, n) if vertical else (n, 1), pygame.SRCALPHA)
-    for i in range(n):
-        t = i / max(1, n - 1)
-        c = tuple(int(a[j] + (b[j] - a[j]) * t) for j in range(len(a)))
-        s.set_at((0, i) if vertical else (i, 0), c)
-    return Layer(pygame.transform.scale(s, (rw, rh)), K)
+    """Two-colour gradient: a two-pixel strip stretched smoothly to size."""
+    strip = pygame.Surface((1, 2) if vertical else (2, 1), pygame.SRCALPHA)
+    strip.set_at((0, 0), a)
+    strip.set_at((0, 1) if vertical else (1, 0), b)
+    w, h = max(1, math.ceil(size[0] * K)), max(1, math.ceil(size[1] * K))
+    # smoothscale leaves half a source pixel flat at each end: stretch to double, keep the middle
+    if vertical:
+        line = pygame.transform.smoothscale(strip, (1, h * 2)).subsurface((0, h // 2, 1, h))
+    else:
+        line = pygame.transform.smoothscale(strip, (w * 2, 1)).subsurface((w // 2, 0, w, 1))
+    return Layer(pygame.transform.scale(line, (w, h)), K)
 
 
 def vgradient(size, top, bottom):
@@ -301,46 +401,32 @@ def hgradient(size, left, right):
     return _grad(size, left, right, False)
 
 
-def _real(surf):
-    return surf.real if isinstance(surf, Layer) else surf
-
-
-def _logical_size(surf):
-    return surf.get_size()
-
-
+# ---- pictures ----------------------------------------------------------
 def round_corners(surf, radius):
-    real = _real(surf).convert_alpha()
     k = surf.k if isinstance(surf, Layer) else K
-    mask = pygame.Surface(real.get_size(), pygame.SRCALPHA)
-    pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=int(round(radius * k)))
-    out = real.copy()
-    out.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    out = _real(surf).convert_alpha()
+    w, h = out.get_size()
+    out.blit(_round_box(w, h, round(radius * k), (255, 255, 255)), (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
     return Layer(out, k)
 
 
 def scale_to(surf, size):
     """Any image (raw or Layer) scaled to a logical size."""
-    real = _real(surf)
-    rw, rh = max(1, int(round(size[0] * K))), max(1, int(round(size[1] * K)))
-    return Layer(pygame.transform.smoothscale(real, (rw, rh)), K)
+    return Layer(pygame.transform.smoothscale(_real(surf), (max(1, round(size[0] * K)), max(1, round(size[1] * K)))), K)
 
 
 def grayscale(surf):
-    real = _real(surf)
-    if hasattr(pygame.transform, "grayscale"):
-        real = pygame.transform.grayscale(real)
-    return Layer(real, surf.k if isinstance(surf, Layer) else K)
+    return Layer(pygame.transform.grayscale(_real(surf)), surf.k if isinstance(surf, Layer) else K)
 
 
 def fit(surf, box_w, box_h):
-    w, h = _logical_size(surf)
+    w, h = surf.get_size()
     s = min(box_w / w, box_h / h)
     return scale_to(surf, (max(1, w * s), max(1, h * s)))
 
 
 def cover(surf, box_w, box_h):
-    w, h = _logical_size(surf)
+    w, h = surf.get_size()
     s = max(box_w / w, box_h / h)
     scaled = scale_to(surf, (max(1, w * s), max(1, h * s)))
     out = layer((box_w, box_h))
@@ -358,18 +444,22 @@ def blur(surf, factor=14):
     return Layer(pygame.transform.smoothscale(small, (w, h)), k)
 
 
-# ---- images ------------------------------------------------------------
+def opaque(surf):
+    """Drop the alpha channel: full-screen pictures are several times faster to draw without it."""
+    return Layer(surf.real.convert(), surf.k)
+
+
 class Images:
     """Loads image files (and remote URLs via a disk cache) into surfaces."""
 
     def __init__(self, tasks):
         self.tasks = tasks
-        self.raw = OrderedDict()       # path -> Surface
-        self.derived = OrderedDict()   # key -> Surface
-        self.url_state = {}            # url -> Path | None | "pending"
+        self.raw = SurfaceCache(96 * MB)        # path -> decoded picture
+        self.derived = SurfaceCache(256 * MB)   # (key, path) -> scaled / blurred / rounded version
+        self.bad = set()                        # files that aren't pictures
+        self.url_state = {}                     # url -> Path (here) | "pending" | False (there is none)
         self.url_dir = cache_dir() / "web"
         self.url_dir.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
         self.loads_this_frame = 0
 
     def clear_scaled(self):
@@ -380,66 +470,52 @@ class Images:
         self.loads_this_frame = 0
 
     def load(self, path):
-        if path is None:
+        key = str(path or "")
+        if not key or key in self.bad:
             return None
-        key = str(path)
         s = self.raw.get(key)
         if s is not None:
-            self.raw.move_to_end(key)
             return s
         if self.loads_this_frame >= 4:   # spread decoding over frames
             return None
         self.loads_this_frame += 1
         try:
-            s = pygame.image.load(key).convert_alpha()
+            return self.raw.put(key, pygame.image.load(key).convert_alpha())
         except (pygame.error, OSError, ValueError):
-            s = False
-        self.raw[key] = s
-        if len(self.raw) > 400:
-            self.raw.popitem(last=False)
-        return s or None
+            self.bad.add(key)
+            return None
 
     def derive(self, key, path, make):
-        """Cached transformed version of an image: make(surface) -> surface."""
+        """Cached transformed version of an image: make(surface) -> Layer. None until it's loaded."""
         k = (key, str(path))
         s = self.derived.get(k)
-        if s is not None:
-            self.derived.move_to_end(k)
-            return s
-        base = self.load(path)
-        if base is None:
-            return None
-        s = make(base)
-        self.derived[k] = s
-        if len(self.derived) > 600:
-            self.derived.popitem(last=False)
+        if s is None:
+            base = self.load(path)
+            if base is None:
+                return None
+            s = self.derived.put(k, make(base))
         return s
+
+    def once(self, key, make):
+        """Something generated (not from a file), kept with the rest: make() -> Layer."""
+        s = self.derived.get(key)
+        return self.derived.put(key, make()) if s is None else s
 
     def url_path(self, url):
         """Local path for a remote image, downloading in the background."""
         if not url:
             return None
         st = self.url_state.get(url)
-        if isinstance(st, Path):
-            return st
         if st is not None:
-            return None
-        import hashlib
+            return st if isinstance(st, Path) else None
         p = self.url_dir / (hashlib.md5(url.encode()).hexdigest() + Path(url.split("?")[0]).suffix[:5])
         if p.exists():
             self.url_state[url] = p
             return p
         self.url_state[url] = "pending"
-
-        def work():
-            return p if net.download_image(url, p) else None
-
-        def done(res):
-            self.url_state[url] = res if res else False
-
-        def fail(_):
-            self.url_state.pop(url, None)   # allow retry later
-        self.tasks.submit(work, callback=done, error=fail)
+        self.tasks.submit(net.download_image, url, p,
+                          callback=lambda ok: self.url_state.__setitem__(url, p if ok else False),
+                          error=lambda _: self.url_state.pop(url, None))     # allow a retry later
         return None
 
 
@@ -447,60 +523,50 @@ def placeholder(game, size):
     """Generated tile when no box art exists."""
     w, h = size
     c = game.system.color
-    top = tuple(min(255, int(v * 1.25) + 20) for v in c) + (255,)
-    bot = tuple(int(v * 0.45) for v in c) + (255,)
-    s = vgradient((w, h), top, bot)
-    lines = wrap(game.display_title, max(14, w // 9), w - 20, bold=True, max_lines=4)
+    s = vgradient((w, h), (*(min(255, int(v * 1.25) + 20) for v in c), 255), (*(int(v * 0.45) for v in c), 255))
     fs = max(14, w // 9)
+    lines = wrap(game.display_title, fs, w - 20, bold=True, max_lines=4)
     y = h // 2 - len(lines) * (fs + 4) // 2
     for ln in lines:
-        blit_text(s, ln, (w // 2, y), fs, TEXT, True, anchor="midtop")
+        blit_text(s, ln, (w // 2, y), fs, TEXT, True, max_w=w - 12, anchor="midtop")
         y += fs + 4
-    blit_text(s, game.system.label, (w // 2, h - 10), max(11, w // 14), (255, 255, 255), False,
-              max_w=w - 12, anchor="midbottom")
+    blit_text(s, game.system.label, (w // 2, h - 10), max(11, w // 14), (255, 255, 255), max_w=w - 12,
+              anchor="midbottom")
     return s
 
 
 # ---- level badges & award emblems -------------------------------------------
-def _hexagon(cx, cy, r):
-    return [(cx + r * math.cos(math.radians(60 * i - 90)), cy + r * math.sin(math.radians(60 * i - 90)))
-            for i in range(6)]
+def hue(t, s=0.75, v=1.0):
+    return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(t % 1.0, s, v))
 
 
-def _hue(t, s=0.75, v=1.0):
-    import colorsys
-    r, g, b = colorsys.hsv_to_rgb(t % 1.0, s, v)
-    return (int(r * 255), int(g * 255), int(b * 255))
-
-
-def level_badge(dst, center, level, size=48, t=0.0, number=True):
+def level_badge(dst, center, level, size=48, number=True):
     """Level crest: insignia every 5 levels, colour every 20, frame every 100 (see badges.py)."""
     from .badges import draw_badge
     draw_badge(dst, center, level, size, number)
 
 
 def award_emblem(dst, center, award, size=28, t=0.0):
-    """Small emblem for a game award (Mythic / Platinum)."""
-    from ..progression import AWARD_INFO, AWARD_MYTHIC
+    """Small emblem for a game award (Mythic / Platinum). Mythic's colours drift with t."""
     info = AWARD_INFO.get(award)
     if not info:
         return
-    cx, cy = center
-    r = size / 2
-    c1, c2 = info["color"], info["color2"]
+    c1, c2, step = info["color"], info["color2"], 0
     if award == AWARD_MYTHIC:
-        c1 = _hue(t * 0.2 + 0.85, 0.55, 1.0)
-        c2 = _hue(t * 0.2 + 0.35, 0.6, 0.9)
-    pts = []
-    for i in range(10):  # star-ish medal
-        ang = math.radians(-90 + i * 36)
-        rr = r if i % 2 == 0 else r * 0.62
-        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-    draw.circle(dst, c2, (cx, cy), int(r * 0.98))
-    draw.polygon(dst, c1, pts)
-    draw.circle(dst, (255, 255, 255), (cx, cy), max(2, int(r * 0.22)))
+        step = int(t * 12) % 60
+        c1, c2 = hue(step / 60 + 0.85, 0.55, 1.0), hue(step / 60 + 0.35, 0.6, 0.9)
+
+    def paint(big, side):
+        mid = r = side / 2
+        star = []
+        for i in range(10):
+            a, rr = math.radians(-90 + i * 36), r if i % 2 == 0 else r * 0.62
+            star.append((mid + rr * math.cos(a), mid + rr * math.sin(a)))
+        draw.circle(big, c2, (mid, mid), r * 0.96)
+        draw.polygon(big, c1, star)
+        draw.circle(big, (255, 255, 255), (mid, mid), r * 0.22)
+    sprite(dst, ("award", award, step), center, max(4, size), paint)
 
 
-def tier_bar_color(level, t=0.0):
-    from ..progression import tier_style
+def tier_bar_color(level):
     return tier_style(level)["colors"][2]

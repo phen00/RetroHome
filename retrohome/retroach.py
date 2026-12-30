@@ -15,7 +15,8 @@ from .rahash import ra_hash
 
 API = "https://retroachievements.org/API/"
 MEDIA = "https://media.retroachievements.org"
-SITE = "https://retroachievements.org"
+WEEK = 7 * 86400
+REAL_GAMES = ("~homebrew~", "~prototype~", "~unlicensed~")      # other ~tags~ are hacks and test kits
 
 
 class RAError(Exception):
@@ -54,6 +55,13 @@ def media_url(path: str) -> str:
     return MEDIA + (path if path.startswith("/") else "/" + path)
 
 
+def _typical(res, time_field, count_field) -> int:
+    """A median time from API_GetGameProgression, unless fewer than five players make it up."""
+    if not isinstance(res, dict) or int(res.get(count_field) or 0) < 5:
+        return 0
+    return int(res.get(time_field) or 0)
+
+
 class RetroAchievements:
     def __init__(self, user: str, key: str):
         self.user = user.strip()
@@ -61,7 +69,6 @@ class RetroAchievements:
         self.dir = cache_dir() / "ra"
         self.dir.mkdir(parents=True, exist_ok=True)
         self._lists = {}
-        self._list_lock = threading.Lock()
         self._console_locks = {}
         self._hash_cache_path = self.dir / "hashes.json"
         self._hash_cache = self._load_json(self._hash_cache_path, {})
@@ -98,10 +105,19 @@ class RetroAchievements:
     @staticmethod
     def _load_json(path: Path, default):
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 return json.load(f)
         except (OSError, ValueError):
             return default
+
+    def _cached(self, name: str, max_age=WEEK):
+        """A saved API answer, or None if there is none that's recent enough."""
+        path = self.dir / name
+        try:
+            fresh = time.time() - path.stat().st_mtime < max_age
+        except OSError:
+            return None
+        return self._load_json(path, None) if fresh else None
 
     @staticmethod
     def _save_json(path: Path, data):
@@ -147,10 +163,6 @@ class RetroAchievements:
         res = self._call("API_GetUserRecentAchievements.php", u=self.user, m=minutes)
         return res if isinstance(res, list) else []
 
-    def completion_progress(self, count=100) -> list:
-        res = self._call("API_GetUserCompletionProgress.php", u=self.user, c=count)
-        return res.get("Results", []) if isinstance(res, dict) else []
-
     def completion_all(self, limit=5000) -> list:
         out, offset = [], 0
         while offset < limit:
@@ -166,10 +178,9 @@ class RetroAchievements:
     def consoles(self) -> list:
         """Active game systems on RetroAchievements (cached for a week)."""
         path = self.dir / "consoles.json"
-        if path.exists() and time.time() - path.stat().st_mtime < 7 * 86400:
-            data = self._load_json(path, None)
-            if isinstance(data, list) and data:
-                return data
+        data = self._cached(path.name)
+        if isinstance(data, list) and data:
+            return data
         try:
             data = self._call("API_GetConsoleIDs.php", a=1, g=1)
         except RAError:
@@ -191,6 +202,21 @@ class RetroAchievements:
     def game_progress(self, game_id: int) -> dict:
         return self._call("API_GetGameInfoAndUserProgress.php", u=self.user, g=game_id, a=1)
 
+    def game_times(self, game_id: int) -> dict:
+        """Typical (median) seconds other players took to beat, complete and master a game; 0 where too few
+        have (cached for a month)."""
+        name = f"times_{game_id}.json"
+        data = self._cached(name, 30 * 86400)
+        if data is None:
+            res = self._call("API_GetGameProgression.php", i=game_id)
+            data = {k: _typical(res, *fields) for k, fields in {
+                "beat": ("MedianTimeToBeat", "TimesUsedInBeatMedian"),
+                "beat_hc": ("MedianTimeToBeatHardcore", "TimesUsedInHardcoreBeatMedian"),
+                "complete": ("MedianTimeToComplete", "TimesUsedInCompletionMedian"),
+                "master": ("MedianTimeToMaster", "TimesUsedInMasteryMedian")}.items()}
+            self._save_json(self.dir / name, data)
+        return data
+
     def verify(self) -> dict:
         p = self.profile()
         if not isinstance(p, dict) or not p.get("User"):
@@ -198,15 +224,14 @@ class RetroAchievements:
         return p
 
     # ------------------------------------------------------------ matching
-    def game_list(self, console_id: int) -> list:
+    def game_list(self, console_id: int) -> dict:
+        """A console's games, indexed for matching: {"raw": [...], "hash": {...}, "title": {...}}."""
         lock = self._console_locks.setdefault(console_id, threading.Lock())
         with lock:
             if console_id in self._lists:
                 return self._lists[console_id]
             path = self.dir / f"games_{console_id}.json"
-            data = None
-            if path.exists() and time.time() - path.stat().st_mtime < 7 * 86400:
-                data = self._load_json(path, None)
+            data = self._cached(path.name)
             if data is None:
                 try:
                     data = self._call("API_GetGameList.php", i=console_id, f=1, h=1)
@@ -220,7 +245,7 @@ class RetroAchievements:
                 for h in g.get("Hashes") or []:
                     idx_hash[h.lower()] = g
                 title = g.get("Title", "")
-                if title.startswith("~") and not title.lower().startswith(("~homebrew~", "~prototype~", "~unlicensed~")):
+                if title.startswith("~") and not title.lower().startswith(REAL_GAMES):
                     continue  # skip hacks/test kits for title matching
                 for part in title.split(" | "):
                     idx_title.setdefault(norm_title(part), g)
@@ -228,8 +253,8 @@ class RetroAchievements:
             self._lists[console_id] = entry
             return entry
 
-    def match(self, game) -> dict:
-        """Find the RA game entry for a scanned Game. Returns dict or None."""
+    def match(self, game):
+        """The RetroAchievements entry (a dict) for a scanned Game, or None."""
         cid = game.system.ra
         if not cid:
             return None

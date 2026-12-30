@@ -4,10 +4,11 @@ import time
 
 import pygame
 
-from ... import __version__
-from ... import updater
+from ... import __version__, updater
+from ...paths import FROZEN, IS_WINDOWS
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
+from ..widgets import button_row, panel
 
 
 def check_for_updates(app, manual=False):
@@ -34,6 +35,27 @@ def check_for_updates(app, manual=False):
     app.tasks.submit(updater.check, callback=done, error=fail)
 
 
+BOX_W, BOX_H = 760, 520
+
+
+def _notes_lines(notes):
+    """Release notes (Markdown) as lines that fit the box."""
+    lines = []
+    for raw in notes.replace("\r", "").split("\n"):
+        # a wrapped bullet continues on an indented line in CHANGELOG.md: join it up again
+        if lines and raw.startswith("  ") and raw.strip():
+            lines[-1] += " " + raw.strip()
+        elif raw.strip():
+            lines.append(raw.strip())
+    out = []
+    for para in lines:
+        para = para.replace("**", "").replace("`", "").lstrip("# ")
+        bullet = para.startswith(("- ", "* "))
+        for i, ln in enumerate(gfx.wrap(para[2:] if bullet else para, 17, BOX_W - 100, max_lines=8)):
+            out.append(("•  " if i == 0 else "    ") + ln if bullet else ln)
+    return out
+
+
 class UpdatePrompt(Screen):
     opaque = False
 
@@ -43,10 +65,10 @@ class UpdatePrompt(Screen):
         self.options = [("Update now", self._update), ("Later", self._later), ("Skip this version", self._skip)]
         self.sel = 0
         self.scroll = 0
+        self.lines = _notes_lines(info.get("notes") or "No release notes.")
 
     def _update(self):
         if not updater.can_self_update():
-            from ...paths import FROZEN
             why = ("RetroHome can update itself only from the release download, not when run from source."
                    if not FROZEN else "RetroHome's folder can't be written to (is it in Program Files?).")
             self.app.pop()
@@ -75,30 +97,15 @@ class UpdatePrompt(Screen):
             self._later()
 
     def draw(self, s):
-        dim = gfx.layer((gfx.W, gfx.H))
-        dim.fill((0, 0, 0, 185))
-        s.blit(dim, (0, 0))
-        bw, bh = 760, 520
-        box = pygame.Rect(0, 0, bw, bh)
+        gfx.dim(s, (0, 0, 0, 185))
+        box = pygame.Rect(0, 0, BOX_W, BOX_H)
         box.center = (gfx.W // 2, gfx.H // 2)
-        gfx.rrect(s, (22, 30, 56), box, 20)
-        gfx.rrect(s, (255, 255, 255, 30), box, 20, 1)
+        panel(s, box)
         gfx.blit_text(s, "UPDATE AVAILABLE", (box.x + 36, box.y + 30), 15, gfx.ACCENT_HI, True)
         gfx.blit_text(s, f"RetroHome {self.info['version']}", (box.x + 36, box.y + 54), 32, gfx.TEXT, True)
         gfx.blit_text(s, f"You have {__version__}", (box.right - 36, box.y + 66), 16, gfx.TEXT_DIM, anchor="topright")
-        # notes
-        notes = self.info.get("notes") or "No release notes."
-        lines = []
-        for para in notes.replace("\r", "").split("\n"):
-            para = para.strip().replace("**", "")
-            if not para:
-                continue
-            bullet = para.startswith(("- ", "* "))
-            text = para[2:] if bullet else para
-            wrapped = gfx.wrap(text, 17, bw - 100, max_lines=6)
-            for i, w in enumerate(wrapped):
-                lines.append((("•  " if bullet and i == 0 else "    " if bullet else "") + w))
-        area = pygame.Rect(box.x + 36, box.y + 112, bw - 72, bh - 210)
+        lines = self.lines
+        area = pygame.Rect(box.x + 36, box.y + 112, BOX_W - 72, BOX_H - 210)
         per = area.h // 26
         self.scroll = min(self.scroll, max(0, len(lines) - per))
         y = area.y
@@ -110,22 +117,16 @@ class UpdatePrompt(Screen):
         if self.info.get("size"):
             gfx.blit_text(s, f"Download: {self.info['size'] / 1e6:.0f} MB · RetroHome restarts when it's done. "
                              "Your settings and progress are kept.", (box.x + 36, box.bottom - 90), 14, gfx.TEXT_FAINT,
-                          max_w=bw - 72)
-        x = box.right - 36
-        for i in reversed(range(len(self.options))):
-            label = self.options[i][0]
-            tw = gfx.measure(label, 18, True)[0] + 44
-            r = pygame.Rect(x - tw, box.bottom - 64, tw, 42)
-            on = i == self.sel
-            gfx.rrect(s, gfx.TEXT if on else (255, 255, 255, 28), r, 21)
-            gfx.blit_text(s, label, r.center, 18, (10, 14, 30) if on else gfx.TEXT, True, anchor="center")
-            x = r.x - 12
+                          max_w=BOX_W - 72)
+        button_row(s, [o[0] for o in self.options], self.sel, box.right - 36, box.bottom - 64)
 
     def hints(self):
         return [("a", "Select"), ("b", "Later")]
 
 
 class Updating(Screen):
+    lively = True
+
     def __init__(self, app, info):
         super().__init__(app)
         self.info = info
@@ -134,6 +135,7 @@ class Updating(Screen):
         self.error = ""
         self.cancelled = False
         self.new_dir = None
+        self.restart_at = 0.0
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
@@ -143,7 +145,7 @@ class Updating(Screen):
         except updater.UpdateError as e:
             self.error = str(e)
             self.state = "error"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.error = f"Update failed: {e}"
             self.state = "error"
 
@@ -154,16 +156,16 @@ class Updating(Screen):
         if self.state == "ready":
             self.state = "restarting"
             try:
-                if updater.IS_WINDOWS:
+                if IS_WINDOWS:
                     updater.apply(self.new_dir)     # helper swaps the files after we exit, then reopens
                 else:
                     self.app.restart_exe = updater.apply_in_place(self.new_dir)   # swapped already
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.error = f"Couldn't install the update: {e}"
                 self.state = "error"
                 return
-            self.restart_at = time.time() + 0.8
-        if self.state == "restarting" and time.time() >= getattr(self, "restart_at", 0):
+            self.restart_at = time.time() + 0.8     # long enough to read what's happening
+        if self.state == "restarting" and time.time() >= self.restart_at:
             self.app.quit()          # Windows: the helper takes over. Linux: the app restarts in place
 
     def on_action(self, a):

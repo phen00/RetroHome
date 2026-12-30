@@ -159,7 +159,7 @@ def _shapes(layer, size, st):
     if st["era"] >= 5 and st["gem_colour"]:
         g = st["gem_colour"]
         for r, a in ((1.22, 30), (1.0, 45)):
-            pen.circle(g + (a,), 0, 0, r)
+            pen.circle((*g, a), 0, 0, r)
     if st["laurel"]:
         _laurel(pen, st)
     if st["frame"] >= 3:
@@ -200,10 +200,10 @@ def render(level, size, number=True):
     st = tier_style(level)
     box = size * 1.9
     rk = gfx.K * SS
-    side = max(2, int(math.ceil(box * rk)))
+    side = max(2, math.ceil(box * rk))
     hi = gfx.Layer(pygame.Surface((side, side), pygame.SRCALPHA), rk)
     _shapes(hi, size, st)
-    out_side = max(1, int(math.ceil(box * gfx.K)))
+    out_side = max(1, math.ceil(box * gfx.K))
     lay = gfx.Layer(pygame.transform.smoothscale(hi.real, (out_side, out_side)), gfx.K)
     c = (box / 2, box / 2 - size * 0.04)
     u = size / 2
@@ -214,13 +214,13 @@ def render(level, size, number=True):
     if number:
         fs = max(9, int(size * 0.23))
         label = str(st["level"])
-        tw, th = gfx.measure(label, fs, True)
+        tw = gfx.measure(label, fs, True)[0]
         pw, ph = tw + fs * 0.9, fs * 1.25
         py = c[1] + 0.86 * u
         pill = pygame.Rect(0, 0, int(pw), int(ph))
         pill.center = (int(c[0]), int(py))
-        gfx.draw.rect(lay, INK, pill, border_radius=int(ph / 2))
-        gfx.draw.rect(lay, st["colors"][2], pill, max(1, int(size / 40)), border_radius=int(ph / 2))
+        gfx.rrect(lay, INK, pill, int(ph / 2))
+        gfx.rrect(lay, st["colors"][2], pill, int(ph / 2), max(1, int(size / 40)))
         gfx.blit_text(lay, label, (c[0], py + 0.5), fs, st["colors"][3], True, anchor="center")
     _cache[key] = lay
     if len(_cache) > 300:

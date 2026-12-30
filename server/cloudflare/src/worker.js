@@ -3,7 +3,8 @@
 // /api/v1/me/data/<app> for other games. Creates its own tables on first use.
 
 const API = "/api/v1";
-const TOKEN_DAYS = 90;
+const TOKEN_DAYS = 90;                     // a session ends after this long without use
+const RENEW_DAYS = 60;                     // one with less than this left is renewed when it's used
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const APP_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 const MAX_BODY = 4 * 1024 * 1024;          // library uploads
@@ -123,10 +124,15 @@ async function auth(request, db) {
   const h = request.headers.get("Authorization") || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
   if (!token) throw new HttpError(401, "Not signed in.");
+  const key = await sha256hex(token);
+  const t = now();
   const u = await db.prepare(
-    "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=? AND s.expires>?"
-  ).bind(await sha256hex(token), now()).first();
+    "SELECT u.*, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=? AND s.expires>?"
+  ).bind(key, t).first();
   if (!u) throw new HttpError(401, "Not signed in.");
+  if (u.expires < t + RENEW_DAYS * 86400) {                  // still in use: don't sign them out
+    await db.prepare("UPDATE sessions SET expires=? WHERE token_hash=?").bind(t + TOKEN_DAYS * 86400, key).run();
+  }
   return { u, token };
 }
 

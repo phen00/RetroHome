@@ -12,7 +12,9 @@ def _log_to_file():
     if sys.stdout is not None and sys.stderr is not None:
         return
     from retrohome.paths import config_dir
-    log = open(config_dir() / "retrohome.log", "a", encoding="utf-8", buffering=1)
+    path = config_dir() / "retrohome.log"
+    # one session per file is plenty, and it would grow for ever otherwise
+    log = open(path, "w", encoding="utf-8", buffering=1)        # noqa: SIM115 - open until we exit
     sys.stdout = sys.stdout or log
     sys.stderr = sys.stderr or log
 
@@ -21,7 +23,7 @@ def main():
     _log_to_file()
     if len(sys.argv) > 1 and sys.argv[1] == "--browser":
         # the built-in browser runs as a second copy of this program
-        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
         from retrohome.browser import main as browser_main
         browser_main()
         return

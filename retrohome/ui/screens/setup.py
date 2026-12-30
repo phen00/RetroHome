@@ -3,14 +3,16 @@ import os
 import string
 from pathlib import Path
 
-import pygame
-
+from ...padstyle import text_label
 from ...paths import IS_WINDOWS, default_new_rom_dir, default_rom_dir_candidates
+from ...rakey import SETTINGS_URL
 from ...retroach import RAError, RetroAchievements
 from ...scanner import ensure_rom_dir
 from ...systems import ALL_FOLDERS
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
+from ..widgets import list_rows, move
+from .browser_host import open_page
 from .keyboard import Keyboard
 from .menu import Menu
 
@@ -89,15 +91,12 @@ class Welcome(Menu):
             self.app.open_library()
             self.app.toast("ROM folder changed")
             return
-        cfg = self.app.config
-        if not cfg.profiles:
-            from .users import UserSelect
-            self.app.stack = [UserSelect(self.app, first_run=True)]
-        elif cfg.active_id:
-            self.app.activate_profile(cfg.active_id)
+        app = self.app
+        if app.config.active_id:
+            app.activate_profile(app.config.active_id)
         else:
-            from .users import UserSelect
-            self.app.stack = [UserSelect(self.app)]
+            app.stack.clear()
+            app.start()
 
 
 class FolderBrowser(Screen):
@@ -118,11 +117,11 @@ class FolderBrowser(Screen):
     def _roots(self):
         if IS_WINDOWS:
             out = []
-            for L in string.ascii_uppercase:
-                p = Path(f"{L}:/")
+            for drive in string.ascii_uppercase:
+                p = Path(f"{drive}:/")
                 try:
                     if p.exists():
-                        out.append((f"{L}:\\", p))
+                        out.append((f"{drive}:\\", p))
                 except OSError:
                     pass
             out.append(("Home", Path.home()))
@@ -137,13 +136,14 @@ class FolderBrowser(Screen):
         if self.path is None:
             self.entries = self._roots()
         else:
-            self.entries = [("..  Up one level", None)]
+            self.entries = [("Up one level", None)]
             try:
                 dirs = sorted((e.name for e in os.scandir(self.path) if e.is_dir() and not e.name.startswith(".")),
                               key=str.lower)
             except OSError:
                 dirs = []
             self.entries += [(d, self.path / d) for d in dirs]
+        self.found = self.check(self.path) if self.path and self.check else 0      # console folders in here
         self.sel = 0
         self.scroll = 0
 
@@ -156,16 +156,12 @@ class FolderBrowser(Screen):
 
     def on_action(self, a):
         n = len(self.entries)
-        if a == "up" and n:
-            self.sel = (self.sel - 1) % n
-        elif a == "down" and n:
-            self.sel = (self.sel + 1) % n
-        elif a == "lb":
-            self.sel = max(0, self.sel - 8)
-        elif a == "rb":
-            self.sel = min(n - 1, self.sel + 8)
+        if a in ("up", "down") and n:
+            self.sel = (self.sel + (1 if a == "down" else -1)) % n
+        elif a in ("lb", "rb") and n:
+            self.sel = move(self.sel, a, n, 8)
         elif a == "a" and n:
-            label, p = self.entries[self.sel]
+            p = self.entries[self.sel][1]
             if p is None:
                 self._up()
             else:
@@ -198,30 +194,19 @@ class FolderBrowser(Screen):
         gfx.blit_text(s, self.title, (120, 60), 36, gfx.TEXT, True)
         cur = str(self.path) if self.path else "This computer"
         gfx.blit_text(s, cur, (120, 112), 20, gfx.ACCENT_HI, max_w=gfx.W - 240)
-        if self.path and self.check:
-            n = self.check(self.path)
-            if n:
-                gfx.blit_text(s, f"✓ Looks like a ROM folder ({n} systems) — press X to use it",
-                              (120, 140), 18, gfx.GREEN)
+        use = text_label(self.app.input.pad_family, "x") if self.app.input.last_device == "pad" else "X"
+        if self.path and self.found:
+            gfx.blit_text(s, f"✓ Looks like a ROM folder ({self.found} systems) - press {use} to use it",
+                          (120, 142), 18, gfx.GREEN)
         elif self.path:
-            gfx.blit_text(s, "Open the folder, then press X to use it", (120, 140), 18, gfx.TEXT_DIM)
-        y0, row_h = 180, 52
-        visible = (gfx.H - 80 - y0) // row_h
-        if self.sel < self.scroll:
-            self.scroll = self.sel
-        elif self.sel >= self.scroll + visible:
-            self.scroll = self.sel - visible + 1
-        for i in range(self.scroll, min(len(self.entries), self.scroll + visible)):
-            label, _ = self.entries[i]
-            r = pygame.Rect(120, y0 + (i - self.scroll) * row_h, gfx.W - 240, row_h - 8)
-            sel = i == self.sel
-            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 10)
-            if sel:
-                gfx.glow_border(s, r, 10, self.app.t)
-            icon = "↑" if self.entries[i][1] is None else "▸"
-            gfx.blit_text(s, f"{icon}  {label}", (r.x + 18, r.centery), 20, gfx.TEXT, max_w=r.w - 36, anchor="midleft")
+            gfx.blit_text(s, f"Open the folder, then press {use} to use it", (120, 142), 18, gfx.TEXT_DIM)
+        for i, r in list_rows(self, s, len(self.entries), 184, 52, gap=8, radius=10, margin=120, bottom=80):
+            name, path = self.entries[i]
+            icon = "↑" if path is None else "›"
+            gfx.blit_text(s, icon, (r.x + 24, r.centery), 20, gfx.TEXT_DIM, anchor="center")
+            gfx.blit_text(s, name, (r.x + 44, r.centery), 20, gfx.TEXT, max_w=r.w - 62, anchor="midleft")
         if not self.entries:
-            gfx.blit_text(s, "(empty)", (120, y0), 20, gfx.TEXT_FAINT)
+            gfx.blit_text(s, "(empty)", (120, 184), 20, gfx.TEXT_FAINT)
 
     def hints(self):
         h = [("a", "Open"), ("b", "Up")]
@@ -241,7 +226,7 @@ class RASetup(Menu):
             app, "RetroAchievements",
             "Sign in to track achievements on the home screen. Easiest: Sign in with password - "
             "RetroHome opens retroachievements.org and picks up your Web API key for you. Or type your "
-            "username and Web API key (retroachievements.org → Settings → Keys). Also sign in to "
+            "username and Web API key (from Settings on retroachievements.org). Also sign in to "
             "RetroAchievements inside RetroArch / your emulators so they can unlock.",
             on_back=self._back, step="LINK YOUR ACCOUNT" if first_run else "")
         self._build()
@@ -270,8 +255,9 @@ class RASetup(Menu):
         self.set_items(items)
 
     def _password_sign_in(self):
-        from ...rakey import SETTINGS_URL
-        from .ralib import open_page
+        def named(user):
+            self._set_user(user)
+            self._verify()
 
         def closed(results):
             found = next((r for r in reversed(results or []) if r.get("status") == "ra_key"), None)
@@ -285,12 +271,9 @@ class RASetup(Menu):
                 self._verify()
             else:
                 self._build()
-                self.app.push(Keyboard(self.app, "RetroAchievements username", "",
-                                       lambda v: (self._set_user(v), self._verify())))
-        open_page(self.app, SETTINGS_URL, "Sign in to RetroAchievements", ["--grab-ra-key"], closed)
-        top = self.app.top
-        if type(top).__name__ == "BrowserOpen":
-            top.sub = "Sign in on the page. RetroHome picks up your Web API key and signs you in."
+                self.app.push(Keyboard(self.app, "RetroAchievements username", "", named))
+        open_page(self.app, SETTINGS_URL, "Sign in to RetroAchievements", ["--grab-ra-key"], closed,
+                  note="Sign in on the page. RetroHome picks up your Web API key and signs you in.")
 
     def _set_user(self, v):
         self.user = v
@@ -314,7 +297,7 @@ class RASetup(Menu):
 
         def ok(profile):
             self.busy = False
-            self.app.config.profile["ra_user"] = profile.get("User") or self.user
+            self.app.config["ra_user"] = profile.get("User") or self.user
             self.app.config["ra_key"] = self.key
             self.app.toast(f"Signed in as {profile.get('User', self.user)}")
             if self.first_run:
@@ -323,7 +306,7 @@ class RASetup(Menu):
                 self.app.pop()
                 self.app.ra.reconfigure()
                 self.app.ra.refresh(force=True)
-                self.app.ra.match_library(on_match=self.app._on_ra_match)
+                self.app.match_library()
 
         def bad(e):
             self.busy = False
@@ -332,7 +315,7 @@ class RASetup(Menu):
         self.app.tasks.submit(client.verify, callback=ok, error=bad)
 
     def _sign_out(self):
-        self.app.config.profile["ra_user"] = ""
+        self.app.config["ra_user"] = ""
         self.app.config["ra_key"] = ""
         self.user = self.key = ""
         self.app.ra.reconfigure()

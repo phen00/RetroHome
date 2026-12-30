@@ -20,10 +20,10 @@ def sets_from_claims(claims: list) -> list:
         if not gid or gid in seen or int(c.get("SetType") or 0) != 0 or int(c.get("ClaimType") or 0) != 0:
             continue
         seen.add(gid)
-        out.append(dict(GameID=gid, Title=c.get("GameTitle", ""), GameTitle=c.get("GameTitle", ""), ConsoleID=int(c.get("ConsoleID") or 0),
-                        ConsoleName=c.get("ConsoleName", ""), ImageIcon=c.get("GameIcon", ""),
-                        icon=media_url(c.get("GameIcon", "")), author=c.get("User", ""),
-                        added=ra_time(c.get("DoneTime") or c.get("Updated"))))
+        title, icon = c.get("GameTitle", ""), c.get("GameIcon", "")
+        out.append({"GameID": gid, "Title": title, "GameTitle": title, "ConsoleID": int(c.get("ConsoleID") or 0),
+                    "ConsoleName": c.get("ConsoleName", ""), "ImageIcon": icon, "icon": media_url(icon),
+                    "author": c.get("User", ""), "added": ra_time(c.get("DoneTime") or c.get("Updated"))})
         if len(out) >= KEEP:
             break
     return out

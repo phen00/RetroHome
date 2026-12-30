@@ -21,7 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 API = "/api/v1"
-TOKEN_DAYS = 90
+TOKEN_DAYS = 90         # a session ends after this long without use
+RENEW_DAYS = 60         # one with less than this left is renewed when it's used
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 MAX_BODY = 4 * 1024 * 1024
 
@@ -97,9 +98,13 @@ class Store:
     def user_for_token(self, token):
         if not token:
             return None
+        key, now = hashlib.sha256(token.encode()).hexdigest(), time.time()
         row = self.db().execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=? AND s.expires>?",
-            (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
+            "SELECT u.*, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash=? AND s.expires>?", (key, now)).fetchone()
+        if row and row["expires"] < now + RENEW_DAYS * 86400:       # still in use: don't sign them out
+            with self.db() as c:
+                c.execute("UPDATE sessions SET expires=? WHERE token_hash=?", (now + TOKEN_DAYS * 86400, key))
         return row
 
 
@@ -117,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "RetroHomeServer/1.0"
 
     def log_message(self, fmt, *args):
-        print("%s %s" % (self.address_string(), fmt % args))
+        print(self.address_string(), fmt % args)
 
     # -------------------------------------------------------- helpers
     def send(self, code, obj):
@@ -183,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             fn()
         except ValueError as e:
             self.err(400, str(e) or "Bad request.")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             print("ERROR", repr(e))
             self.err(500, "Server error.")
 
@@ -248,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
     def put_name(self):
         u, _ = self.auth()
         if not u:
-            return
+            return None
         name = str(self.body().get("display_name") or "").strip()[:24]
         if not name:
             return self.err(400, "Enter a name.")

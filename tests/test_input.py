@@ -111,3 +111,20 @@ def test_stick(pads):
     ev = lambda v: pygame.event.Event(pygame.CONTROLLERAXISMOTION, axis=pygame.CONTROLLER_AXIS_LEFTX, value=v, instance_id=1)
     assert i.process(ev(30000)) == ["right"] and i.process(ev(31000)) == [] and i.process(ev(0)) == []
     assert i.process(ev(-30000)) == ["left"]
+
+
+def test_second_pad_still_works_after_the_first_is_unplugged_and_returns(pads):
+    i = new_input(pads)
+    i.process(pads.plug(1, "Xbox One Controller"))
+    i.process(pads.plug(2, "Xbox One Controller"))
+    i.process(pads.unplug(1))
+    i.process(pads.plug(3, "Xbox One Controller"))      # SDL lists it second, where pad 2 used to be
+    assert pads.opened == [1, 2, 3]
+
+
+def test_unplugging_a_pad_stops_it_scrolling(pads):
+    i = new_input(pads)
+    i.process(pads.plug(1, "Xbox One Controller"))
+    assert i.process(button(pygame.CONTROLLER_BUTTON_DPAD_DOWN, 1)) == ["down"]
+    i.process(pads.unplug(1))
+    assert i.update(3) == []

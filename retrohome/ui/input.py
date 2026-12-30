@@ -5,6 +5,8 @@ Produces simple action strings: up down left right a b x y lb rb start select
 """
 import pygame
 
+from ..padstyle import family_from_name
+
 UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
 DIRS = (UP, DOWN, LEFT, RIGHT)
 
@@ -20,6 +22,16 @@ LETTER_KEYMAP = {  # only active when not typing into a text field
 }
 # Raw joystick fallback (Xbox / XInput / Steam virtual pad order)
 JOY_BUTTONS = {0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 6: "select", 7: "start"}
+
+PAD_BUTTONS = {
+    pygame.CONTROLLER_BUTTON_A: "a", pygame.CONTROLLER_BUTTON_B: "b",
+    pygame.CONTROLLER_BUTTON_X: "x", pygame.CONTROLLER_BUTTON_Y: "y",
+    pygame.CONTROLLER_BUTTON_LEFTSHOULDER: "lb", pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: "rb",
+    pygame.CONTROLLER_BUTTON_START: "start", pygame.CONTROLLER_BUTTON_BACK: "select",
+    pygame.CONTROLLER_BUTTON_GUIDE: "guide",
+    pygame.CONTROLLER_BUTTON_DPAD_UP: UP, pygame.CONTROLLER_BUTTON_DPAD_DOWN: DOWN,
+    pygame.CONTROLLER_BUTTON_DPAD_LEFT: LEFT, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: RIGHT,
+}
 
 REPEAT_DELAY = 0.38
 REPEAT_RATE = 0.075
@@ -37,9 +49,9 @@ class Input:
             from pygame._sdl2 import controller as ctrl
             ctrl.init()
             self.ctrl = ctrl
-        except Exception:  # noqa: BLE001
-            self.ctrl = None
-        self.controllers = {}   # device index -> Controller
+        except Exception:
+            pass                # no controller support: plain joysticks still work
+        self.controllers = {}   # instance id -> Controller
         self.joysticks = {}     # instance id -> Joystick (only devices that aren't GameControllers)
         self.held = {}          # source -> direction
         self.hold_time = 0.0
@@ -54,53 +66,43 @@ class Input:
             self._add_device(i)
 
     # ------------------------------------------------------------ devices
-    def _note_family(self, idx):
-        from ..padstyle import family_from_name
-        name = ""
-        try:
-            name = self.ctrl.name_forindex(idx) if self.ctrl else ""
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            j = pygame.joystick.Joystick(idx)
-            name = name or j.get_name()
-            fam = family_from_name(name)
-            self.families[j.get_instance_id()] = fam
-            self.pad_family = fam
-        except Exception:  # noqa: BLE001
-            if name:
-                self.pad_family = family_from_name(name)
-
     def _add_device(self, idx):
-        self._note_family(idx)
+        """Open the device SDL lists at idx. Positions in that list shift whenever a pad is unplugged,
+        so everything is remembered by the pad's own (instance) id."""
         try:
-            if self.ctrl and self.ctrl.is_controller(idx):
-                if idx not in self.controllers:
-                    self.controllers[idx] = self.ctrl.Controller(idx)
-                return
-        except Exception:  # noqa: BLE001 - fall back to raw joystick below
-            self.controllers.pop(idx, None)
-        try:
-            j = pygame.joystick.Joystick(idx)
-            j.init()
-            self.joysticks[j.get_instance_id()] = j
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _remove_device(self, instance_id):
-        self.joysticks.pop(instance_id, None)
-        for k, c in list(self.controllers.items()):
+            stick = pygame.joystick.Joystick(idx)
+            iid, name = stick.get_instance_id(), stick.get_name()
+        except Exception:       # drivers fail in all sorts of ways; never let one pad stop RetroHome
+            return
+        is_pad = False
+        if self.ctrl:
             try:
-                if not c.attached():
-                    c.quit()
-                    self.controllers.pop(k, None)
-            except Exception:  # noqa: BLE001
-                self.controllers.pop(k, None)
-        self.held.clear()
+                is_pad = self.ctrl.is_controller(idx)
+                name = (is_pad and self.ctrl.name_forindex(idx)) or name
+            except Exception:
+                pass
+        self.families[iid] = self.pad_family = family_from_name(name)
+        if iid in self.controllers or iid in self.joysticks:
+            return
+        if is_pad:
+            try:
+                self.controllers[iid] = self.ctrl.Controller(idx)
+                return
+            except Exception:       # fall back to reading it as a plain joystick
+                pass
+        stick.init()
+        self.joysticks[iid] = stick
 
-    @property
-    def pad_count(self):
-        return len(self.controllers) + len(self.joysticks)
+    def _remove_device(self, iid):
+        self.joysticks.pop(iid, None)
+        self.families.pop(iid, None)
+        pad = self.controllers.pop(iid, None)
+        if pad:
+            try:
+                pad.quit()
+            except Exception:
+                pass
+        self.reset()
 
     # ------------------------------------------------------------ events
     def process(self, event):
@@ -132,24 +134,24 @@ class Input:
                 self._release("kb")
 
         # ---- SDL GameController (standardised layout) ----
-        elif self.ctrl and t == getattr(pygame, "CONTROLLERBUTTONDOWN", -1):
+        elif self.ctrl and t == pygame.CONTROLLERBUTTONDOWN:
             self.last_device = "pad"
             self.pad_family = self.families.get(getattr(event, "instance_id", None), self.pad_family)
-            a = self._ctrl_button(event.button)
+            a = PAD_BUTTONS.get(event.button)
             if a in DIRS:
                 self._press_dir(("cb", a), a, out)
             elif a:
                 out.append(a)
-        elif self.ctrl and t == getattr(pygame, "CONTROLLERBUTTONUP", -1):
-            a = self._ctrl_button(event.button)
+        elif self.ctrl and t == pygame.CONTROLLERBUTTONUP:
+            a = PAD_BUTTONS.get(event.button)
             if a in DIRS:
                 self._release(("cb", a))
-        elif self.ctrl and t == getattr(pygame, "CONTROLLERAXISMOTION", -1):
+        elif self.ctrl and t == pygame.CONTROLLERAXISMOTION:
             v = event.value / 32767.0 if abs(event.value) > 1.5 else event.value
             if event.axis == pygame.CONTROLLER_AXIS_LEFTX:
-                self._axis(("ca", event.instance_id if hasattr(event, "instance_id") else 0, "x"), v, LEFT, RIGHT, out)
+                self._axis(("ca", getattr(event, "instance_id", 0), "x"), v, LEFT, RIGHT, out)
             elif event.axis == pygame.CONTROLLER_AXIS_LEFTY:
-                self._axis(("ca", event.instance_id if hasattr(event, "instance_id") else 0, "y"), v, UP, DOWN, out)
+                self._axis(("ca", getattr(event, "instance_id", 0), "y"), v, UP, DOWN, out)
 
         # ---- raw joystick fallback (ignored for devices opened as controllers) ----
         elif t == pygame.JOYBUTTONDOWN and event.instance_id in self.joysticks:
@@ -172,19 +174,6 @@ class Input:
             else:
                 self._axis(src, event.value, UP, DOWN, out)
         return out
-
-    def _ctrl_button(self, b):
-        P = pygame
-        m = {
-            P.CONTROLLER_BUTTON_A: "a", P.CONTROLLER_BUTTON_B: "b",
-            P.CONTROLLER_BUTTON_X: "x", P.CONTROLLER_BUTTON_Y: "y",
-            P.CONTROLLER_BUTTON_LEFTSHOULDER: "lb", P.CONTROLLER_BUTTON_RIGHTSHOULDER: "rb",
-            P.CONTROLLER_BUTTON_START: "start", P.CONTROLLER_BUTTON_BACK: "select",
-            P.CONTROLLER_BUTTON_GUIDE: "guide",
-            P.CONTROLLER_BUTTON_DPAD_UP: UP, P.CONTROLLER_BUTTON_DPAD_DOWN: DOWN,
-            P.CONTROLLER_BUTTON_DPAD_LEFT: LEFT, P.CONTROLLER_BUTTON_DPAD_RIGHT: RIGHT,
-        }
-        return m.get(b)
 
     def _axis(self, src, v, neg, pos, out):
         cur = self.held.get(src)

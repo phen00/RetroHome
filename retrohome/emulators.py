@@ -450,9 +450,8 @@ class Emulators:
             if hint:
                 raise LaunchError(hint)
         raise LaunchError("Couldn't find " + ", ".join(dict.fromkeys(tried)) +
-                          f" for {system.name}. RetroHome launches games through EmuDeck: make sure EmuDeck "
-                          f"(emudeck.com) installed this emulator. If it did, choose its emulators folder in "
-                          f"Settings > Emulators folder.")
+                          f" for {system.name}. Install it in Settings > Emulators and browser > Emulators. "
+                          f"If it's already on this computer, choose its folder in Settings > Emulators folder.")
 
     def _native_command(self, game):
         p = str(game.path)
@@ -465,15 +464,19 @@ class Emulators:
             return ["gio", "launch", p] if shutil.which("gio") else ["xdg-open", p]
         return [p]
 
-    def launch(self, game, path=None):
+    def launch(self, game, path=None, retroarch_args=(), env_extra=None):
         cmd, label = self.resolve(game, path)
+        if label.startswith("RetroArch") and "-L" in cmd:
+            at = cmd.index("-L")
+            cmd = [*cmd[:at], *retroarch_args, *cmd[at:]]
         cwd = None
         first = cmd[0]
         if os.path.isabs(first) and os.path.exists(first):
             cwd = str(Path(first).parent)
         elif first == "bash" and len(cmd) > 1:
             cwd = str(Path(cmd[1]).parent)
-        env = system_env()          # the system's libraries, not the ones bundled with RetroHome
+        # the system's libraries, not the ones bundled with RetroHome
+        env = {**system_env(), **(env_extra or {})}
         kwargs = {}
         if IS_WINDOWS:
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) if first == "cmd" else 0

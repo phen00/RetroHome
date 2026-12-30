@@ -116,4 +116,5 @@ class Achievements(Screen):
             gfx.blit_text(s, note, (r.right - 20, r.y + 44), 15, gfx.TEXT_FAINT, anchor="topright")
 
     def hints(self):
-        return [*([("a", "Play")] if self.game else []), ("y", "Filter"), ("x", "Refresh"), ("b", "Back")]
+        play = [("a", "Play")] if self.game and not self.app.playing else []
+        return [*play, ("y", "Filter"), ("x", "Refresh"), ("b", "Back")]

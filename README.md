@@ -13,12 +13,10 @@
   <a href="../../releases/latest"><b>⬇ Download the latest release</b></a>
 </p>
 
-> [!IMPORTANT]
-> **RetroHome requires [EmuDeck](https://www.emudeck.com/).**
-> RetroHome is the front end: it shows your games and tracks your achievements. **EmuDeck
-> installs and configures the emulators that actually run them.** Install EmuDeck first
-> (Steam Deck or Windows), let it set up your emulators and `Emulation/roms` folder, then
-> install RetroHome. Without EmuDeck, games won't launch.
+> [!TIP]
+> **You don't need EmuDeck any more.** RetroHome downloads the emulators your games need and keeps
+> them up to date. Already using [EmuDeck](https://www.emudeck.com/)? Point RetroHome at the same
+> `Emulation/roms` folder and it uses the emulators and settings you have.
 
 ---
 
@@ -36,12 +34,18 @@ Because downloading games on Steam Deck can be a hassle. You no longer need to e
 - Fits your screen perfectly, from the Steam Deck to 1440p, 4K and ultrawide monitors
 
 ### ⚡ One press to play
-- Built on top of **EmuDeck**: it finds your EmuDeck ROM folder and launches every game
-  through the emulators EmuDeck installed and configured
-- The right emulator for each console, automatically: RetroArch, DuckStation, PCSX2,
-  Dolphin, PPSSPP, Cemu, RPCS3 and many more
+- **Emulators install themselves.** Start a game and RetroHome gets the right one: RetroArch,
+  DuckStation, PCSX2, Dolphin, PPSSPP, melonDS, Azahar or Cemu, from Flathub or its makers' own site
+- On the Steam Deck it all happens in Gaming Mode, without a password
+- Same folders as **EmuDeck**, and it works with the emulators EmuDeck set up
 - Multi-disc games show up once, and you choose your disc when you hit Play
 - Play time is tracked for every game
+
+### ⏸️ One menu in every game
+- Press both sticks and the game **pauses under RetroHome's own menu**: resume, save, load,
+  fast-forward, that game's achievements, or quit
+- **The same button combos in every emulator**, and you can change them
+- One controller layout for the emulators that don't set themselves up
 
 ### 🏆 RetroAchievements, front and centre
 - Sign in once and see your progress on every game: points, badges, and the next achievement to chase
@@ -79,12 +83,7 @@ RetroHome tells you when there's a new version and installs it for you.
 
 ## Get started
 
-**1. Install EmuDeck (required).** Get it from [emudeck.com](https://www.emudeck.com/) and run
-its setup on your Steam Deck or Windows PC. It installs the emulators and creates your
-`Emulation/roms` folder. Put your games in the matching console folders (`roms/snes`,
-`roms/psx`, …).
-
-**2. Install RetroHome.**
+**1. Install RetroHome.**
 
 **Windows:** download `RetroHome-…-Windows-x64.zip` from
 [Releases](../../releases/latest), unzip it anywhere, and run `RetroHome.exe`.
@@ -92,14 +91,20 @@ its setup on your Steam Deck or Windows PC. It installs the emulators and create
 **Steam Deck:** download `RetroHome-…-Linux-SteamDeck-x86_64.tar.gz` in Desktop Mode, extract it,
 and run `install-steamdeck.sh`. It adds RetroHome to your apps and to Steam, ready for Game Mode.
 
-**3. First launch:** choose your EmuDeck ROM folder (it's found automatically), then
-choose **Sign in with password** to connect RetroAchievements. That's it.
+**2. First launch:** choose your ROM folder (EmuDeck's is found automatically) or let RetroHome make
+one, then choose **Sign in with password** to connect RetroAchievements.
+
+**3. Add games** to the matching console folders (`roms/snes`, `roms/psx`, …) and press Play. If a
+game needs an emulator you don't have, RetroHome offers to install it.
 
 > Windows may say "Windows protected your PC" the first time. Click **More info → Run anyway**.
 
 ## Good to know
-- **EmuDeck is required for now.** RetroHome doesn't install or configure emulators itself; it
-  hands each game to the emulator EmuDeck set up. Support for other setups may come later.
+- A few consoles, such as the PlayStation and PlayStation 2, need a BIOS file from the real one.
+  RetroHome can't download those, but it tells you which is missing and where to put it.
+- Switch, PS3, PS4, Vita and Xbox emulators aren't installed by RetroHome. If you have them, it uses them.
+- Saving and loading from the in-game menu works in RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP,
+  melonDS and Azahar. Pausing and quitting work everywhere.
 - To earn achievements, sign in to RetroAchievements inside your emulators too (e.g. RetroArch).
 - Only download games you're entitled to play.
 - Power users: custom emulator setups, the online server and building from source are covered in

@@ -8,6 +8,7 @@ import pygame
 
 from ... import __version__
 from ...accounts import online_server
+from ...controls import set_nintendo_letters
 from ...emulators import STANDALONE, LaunchError
 from ...padstyle import CHOICES
 from ...paths import FROZEN
@@ -24,6 +25,7 @@ from .browser_host import (
     saved_mode,
     session_kind,
 )
+from .emulators import ComboSettings, EmulatorList
 from .menu import Menu
 from .setup import FolderBrowser, RASetup, Welcome
 from .update import check_for_updates
@@ -108,7 +110,13 @@ class Settings(Screen):
 
     def _emulator_rows(self):
         chosen = self.app.emus.overrides.get("emulators_dir") if self.app.emus else ""
-        return [Row("Check emulators", "See which consoles are ready to play", self._emus),
+        return [Row("Emulators", "Install, update and set up their buttons", partial(self._open, EmulatorList)),
+                Row("In-game button combos", "Menu, save, load, fast-forward and quit",
+                    partial(self._open, ComboSettings)),
+                Row("Nintendo's A and B", "Which button is A in Nintendo games: the one on the right, like on their "
+                    "controllers, or the one that says A", self._nintendo,
+                    "As printed" if self.app.config["nintendo_letters"] else "Like Nintendo"),
+                Row("Check emulators", "See which consoles are ready to play", self._emus),
                 Row("Emulators folder", chosen or "Automatic: finds the ones EmuDeck installed", self._emus_dir),
                 Row("Browser for the RA Library", self._browser_detail(), self._browser),
                 Row("Browser graphics", self._browser_mode_detail(), self._next_browser_mode)]
@@ -298,6 +306,13 @@ class Settings(Screen):
         self.app.toast(f"Looking for pictures for {len(missing)} game{'s' if len(missing) != 1 else ''}"
                        if missing else "Every game you've looked at has its pictures")
 
+    def _nintendo(self):
+        self._toggle("nintendo_letters")
+        try:
+            set_nintendo_letters(self.app.emus, self.app.config["nintendo_letters"])
+        except OSError as e:
+            self.app.dialog("Couldn't change RetroArch's settings", str(e))
+
     def _emus(self):
         emus = self.app.emus
         if emus is None:
@@ -320,7 +335,7 @@ class Settings(Screen):
         items = missing + ready + [("Searched", line, None) for line in emus.diagnostics()]
         sub = (f"Found {len(found)} emulators" + (f" · {len(missing)} of your consoles can't launch yet" if missing
                                                  else (" · all your consoles are ready" if systems else "")) +
-               ". If EmuDeck's emulators aren't found, choose their folder in Settings > Emulators folder.")
+               ". If one you have isn't found, choose its folder in Settings > Emulators folder.")
         self.app.push(Menu(self.app, "Emulator setup", sub, items, on_back=self.app.pop))
 
     def _emus_dir(self):

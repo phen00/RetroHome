@@ -1,13 +1,14 @@
 """The app itself: window, screen stack, users, playing games, and the main loop."""
 import contextlib
 import math
+import os
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
 
-from ..paths import in_gaming_mode, resource, set_own_env
+from ..paths import IS_WINDOWS, in_gaming_mode, resource, set_own_env
 
 # Before pygame loads, and only for RetroHome itself (emulators don't get these)
 set_own_env("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
@@ -18,14 +19,21 @@ set_own_env("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
 
 import pygame  # noqa: E402
 
-from .. import APP_NAME, updater  # noqa: E402
+from .. import (  # noqa: E402
+    APP_NAME,
+    ingame,
+    updater,
+)
 from ..accounts import AccountError, OnlineClient, merge_library, online_server  # noqa: E402
 from ..artwork import Artwork  # noqa: E402
 from ..config import Config  # noqa: E402
+from ..controls import Controls  # noqa: E402
 from ..emulators import Emulators, LaunchError, emulator_log, last_log_line  # noqa: E402
+from ..emusetup import EmulatorSetup  # noqa: E402
 from ..friends import Friends  # noqa: E402
 from ..library import Library, RAState  # noqa: E402
 from ..newsets import NewSets  # noqa: E402
+from ..padstyle import combo_label  # noqa: E402
 from ..tasks import Tasks  # noqa: E402
 from . import gfx, widgets  # noqa: E402
 from .input import Input  # noqa: E402
@@ -33,7 +41,9 @@ from .screen import Dialog, Screen  # noqa: E402
 from .screens.celebrate import Celebrate  # noqa: E402
 from .screens.common import blurred_art  # noqa: E402
 from .screens.discs import DiscPicker  # noqa: E402
+from .screens.emulators import Installs, offer_install  # noqa: E402
 from .screens.home import Home  # noqa: E402
+from .screens.overlay import Overlay  # noqa: E402
 from .screens.quick_menu import QuickMenu  # noqa: E402
 from .screens.report import Report, snapshot  # noqa: E402
 from .screens.setup import Welcome  # noqa: E402
@@ -43,7 +53,8 @@ from .screens.users import OnlineSignIn, UserSelect  # noqa: E402
 from .sound import Sounds  # noqa: E402
 
 # Frames per second. Nothing on a menu needs 60 while nobody touches it, and it saves battery.
-FPS, FPS_IDLE, FPS_BACKGROUND, FPS_PLAYING = 60, 30, 10, 5
+# While a game runs it's only the controller that is looked at (for combos); the picture stands still.
+FPS, FPS_IDLE, FPS_BACKGROUND, FPS_PLAYING = 60, 30, 10, 25
 IDLE_AFTER = 8.0            # seconds without a button press
 FADE = 0.16                 # seconds one screen takes to give way to another
 SYNCED = ("favourites", "history", "fav_events")        # what a RetroHome account keeps in sync
@@ -52,25 +63,71 @@ SYNCED = ("favourites", "history", "fav_events")        # what a RetroHome accou
 class Playing(Screen):
     """Shown behind the emulator while a game runs."""
 
-    def __init__(self, app, game, proc, label):
+    def __init__(self, app, game, proc, label, tag=""):
         super().__init__(app)
         self.game, self.proc, self.label = game, proc, label
         self.started = time.monotonic()     # stands still while the Deck sleeps, so sleep isn't play time
+        self.emulator = ingame.Session(proc, label, app.emus, tag)
+        self.combos = ingame.Combos(ingame.clean_combos(app.config["combos"]))
+        self.paused_at = None               # when the in-game menu opened: that isn't play time either
 
-    def update(self, dt):
+    @property
+    def seconds(self):
+        return (self.paused_at or time.monotonic()) - self.started
+
+    def check(self):
+        """Has the emulator closed?"""
         if self.proc.poll() is not None:
-            self.app.game_finished(self.game, time.monotonic() - self.started, self.proc.returncode)
+            self.app.game_finished(self.game, self.seconds, self.proc.returncode)
+
+    def on_combo(self, action):
+        app = self.app
+        if isinstance(app.top, Overlay):
+            if action == "menu":
+                app.top.resume()
+        elif app.top is not self:
+            return                          # reading achievements from the in-game menu
+        elif action in ("menu", "quit"):
+            self.open_menu(quitting=action == "quit")
+        else:
+            self.emulator.do(action)
+
+    def open_menu(self, quitting=False):
+        app, shot = self.app, ingame.picture()
+        self.emulator.freeze()
+        self.paused_at = time.monotonic()
+        app.input.enabled = True
+        app.input.reset()
+        app.push(Overlay(app, self, shot, quitting))
+        app.come_forward()
+
+    def close_menu(self, then=""):
+        """Back to the game, and then e.g. "save"."""
+        app = self.app
+        while app.top is not self:
+            app.pop()
+        app.input.enabled = False
+        self.combos.reset()
+        self.started += time.monotonic() - self.paused_at
+        self.paused_at = None
+        app.step_back()
+        self.emulator.thaw()
+        self.emulator.refocus()
+        if then:
+            self.emulator.do(then, delay=0.6)       # by then its window has the focus again
 
     def draw(self, s):
         blurred_art(self.app, s, self.game)
         gfx.dim(s, (0, 0, 0, 150))
         cx, cy = gfx.W // 2, gfx.H // 2
-        mins = int(time.monotonic() - self.started) // 60
+        mins = int(self.seconds) // 60
         gfx.blit_text(s, "Now playing", (cx, cy - 70), 22, gfx.TEXT_DIM, anchor="center")
         gfx.blit_text(s, self.game.display_title, (cx, cy - 20), 40, gfx.TEXT, True, max_w=1100, anchor="center")
         gfx.blit_text(s, f"{self.game.system.name}  ·  {self.label}  ·  {mins} min", (cx, cy + 30), 20, gfx.TEXT_DIM,
                       anchor="center")
-        gfx.blit_text(s, "Close the emulator to return here.", (cx, cy + 90), 18, gfx.TEXT_FAINT, anchor="center")
+        combo = combo_label(self.app.input.pad_family, self.combos.combos.get("menu", ()))
+        gfx.blit_text(s, f"Press {combo} for the menu" if combo else "Close the emulator to return here",
+                      (cx, cy + 90), 18, gfx.TEXT_FAINT, anchor="center")
 
     def hints(self):
         return []
@@ -115,11 +172,16 @@ class App:
         self.ra.on_progress = self.sync_online
         self.friends = Friends(self.ra, self.tasks)
         self.new_sets = NewSets(self.ra, self.tasks)
-        self.emus = None                # set by open_library()
+        self.emus = None                # set by open_library(), like the next three
+        self.setup = None               # EmulatorSetup: installs and updates emulators
+        self.installs = Installs(self)  # what is being downloaded now
+        self.controls = None            # Controls: writes RetroHome's button layout into them
         self.artwork = None
 
         self.playing = None             # the Playing screen while a game runs
         self.session = None             # report.snapshot() from when it started
+        self._next_quiet_frame = 0.0    # while playing, the picture is redrawn once a second
+        self._hidden = False            # the window is out of the emulator's way
 
         self.online = None              # OnlineClient of the signed-in RetroHome account, if any
         self.online_status = ""
@@ -215,6 +277,39 @@ class App:
         except Exception:       # whatever went wrong, end up with a window
             self._open_display(bool(self.config["fullscreen"]))
 
+    def come_forward(self):
+        """Put RetroHome's window in front of the emulator.
+
+        In Gaming Mode the window that appeared last is the one on screen, so it goes away and comes
+        back. Windows only lets a program take the front if a key was pressed in it: Alt does no harm."""
+        try:
+            from pygame._sdl2.video import Window
+            win = Window.from_display_module()
+            if in_gaming_mode() and not self._hidden:
+                win.hide()
+            win.show()
+            if IS_WINDOWS:
+                import ctypes
+                hwnd = ctypes.c_void_p(pygame.display.get_wm_info()["window"])
+                user32 = ctypes.windll.user32
+                user32.keybd_event(0x12, 0, 0, 0)
+                user32.keybd_event(0x12, 0, 2, 0)
+                user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 5)
+                user32.SetForegroundWindow(hwnd)
+            win.focus()
+        except Exception:           # the menu still works with the controller, even from behind
+            traceback.print_exc()
+        self._hidden = False
+
+    def step_back(self):
+        """Get out of the way, so the emulator's window is the one on screen again."""
+        try:
+            from pygame._sdl2.video import Window
+            Window.from_display_module().hide()
+            self._hidden = True
+        except Exception:
+            traceback.print_exc()
+
     # ------------------------------------------------------------ screens
     @property
     def top(self):
@@ -253,7 +348,7 @@ class App:
         self.last_input = self.t
         if not self.playing:
             self.sounds.for_action(a)
-        if a in ("start", "guide") and top.quick_menu:
+        if a in ("start", "guide") and top.quick_menu and not self.playing:
             self.push(QuickMenu(self))
         else:
             top.on_action(a)
@@ -278,6 +373,8 @@ class App:
         """(Re)build services for the configured ROM folder and go home."""
         rom_dir = Path(self.config["rom_dir"])
         self.emus = Emulators(self.config.emulation_dir)
+        self.setup = EmulatorSetup(self.emus, self.config.emulation_dir, rom_dir)
+        self.controls = Controls(self.emus, self.setup.bios_dir)
         self.artwork = Artwork(self.config.emulation_dir, rom_dir, self.tasks, ra_boxart=self.ra.boxart_for,
                                ra_images=self.ra.images_for)
         self.ra.reconfigure()
@@ -384,21 +481,30 @@ class App:
         if game.discs and disc_path is None:
             self.push(DiscPicker(self, game))
             return
+        tag = f"{os.getpid()}-{time.time_ns()}"
         try:
-            proc, label, cmd = self.emus.launch(game, disc_path)
+            extra = ingame.retroarch_extra(self.emus, self.setup.bios_dir)
+            proc, label, cmd = self.emus.launch(game, disc_path, extra, {ingame.GAME_TAG: tag})
         except LaunchError as e:
-            self.dialog("Can't start game", str(e))
+            if not offer_install(self, game, disc_path):
+                self.dialog("Can't start game", str(e))
             return
         print("Launching:", " ".join(cmd), flush=True)
         self.session = snapshot(self, game)
-        self.playing = Playing(self, game, proc, label)
+        self.playing = Playing(self, game, proc, label, tag)
         self.input.enabled = False
         self.push(self.playing)
         self.sounds.close()             # leave the sound card to the emulator
 
     def game_finished(self, game, seconds, code):
-        session, self.session, self.playing = self.session, None, None
-        self.pop()
+        session, self.session = self.session, None
+        emulator = self.playing.emulator
+        emulator.thaw()
+        while self.playing in self.stack:       # with whatever of the in-game menu is still open
+            self.pop()
+        self.playing = None
+        if self._hidden:
+            self.come_forward()
         self.input.enabled = True
         self.input.reset()
         if self.config["menu_sounds"]:
@@ -406,7 +512,7 @@ class App:
         pygame.event.clear()
         self.config.record_play(game.id, seconds)
         self.library.version += 1
-        crashed = seconds < 3 and code not in (0, None)
+        crashed = seconds < 3 and code not in (0, None) and not emulator.quitting
         if crashed:
             said = last_log_line()
             self.dialog("The emulator closed straight away",
@@ -473,9 +579,9 @@ class App:
 
     def fps(self):
         """Full speed while someone is using RetroHome, less when they aren't."""
-        if self.playing:
+        if self.playing and self.top is self.playing:
             return FPS_PLAYING
-        if not pygame.key.get_focused():
+        if not pygame.key.get_focused() and not self.playing:
             return FPS_BACKGROUND
         busy = self.input.cur_dir or self.t - self.last_input < IDLE_AFTER or (self.top and self.top.lively)
         return FPS if busy else FPS_IDLE
@@ -483,6 +589,8 @@ class App:
     def loop(self):
         while self.running:
             self.frame(min(0.1, self.clock.tick(self.fps()) / 1000.0))
+        if self.playing:
+            self.playing.emulator.thaw()        # never leave a game frozen behind
         self._guard(self.config.save)
         self.tasks.shutdown()
         pygame.quit()
@@ -498,8 +606,14 @@ class App:
         self._watch_friends()
         self._watch_updates()
         self._show_news()
+        if self.playing:
+            self._guard(self.playing.check)
         if self.top:
             self._guard(self._update_top, dt)
+        if self.playing and self.top is self.playing and not self._leaving:
+            if self.t < self._next_quiet_frame:
+                return
+            self._next_quiet_frame = self.t + 1
         self.render(dt)
 
     @staticmethod
@@ -544,11 +658,17 @@ class App:
             if zoom and e.mod & pygame.KMOD_CTRL:
                 self.step_window_size(zoom)
                 return
+        if self.playing:
+            press = self.input.pressed(e)
+            combo = press and self.playing.combos.change(*press)
+            if combo:
+                self.playing.on_combo(combo)
+                return
         actions = self.input.process(e)
         top = self.top
         if actions:
             self.last_input = self.t
-            if not top or not (pygame.key.get_focused() or top.background_input):
+            if not top or not (pygame.key.get_focused() or top.background_input or self.playing):
                 return          # another window is focused: ignore stray controller presses
         if top:
             top.on_event(e)
@@ -558,7 +678,7 @@ class App:
 
     def _touched(self, e):
         """Touchscreen (SDL reports it as a mouse) or a real mouse."""
-        if self.playing or (e.type != pygame.MOUSEMOTION and e.button != 1):
+        if (self.playing and self.top is self.playing) or (e.type != pygame.MOUSEMOTION and e.button != 1):
             return
         self.last_input = self.t
         pos = ((e.pos[0] - self._offset[0]) / gfx.K, (e.pos[1] - self._offset[1]) / gfx.K)

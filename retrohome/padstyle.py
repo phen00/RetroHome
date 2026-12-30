@@ -39,6 +39,15 @@ LABELS = {
     "steam": dict(a="A", b="B", x="X", y="Y", lb="L1", rb="R1", start="Menu", select="View"),
 }
 
+# Buttons that only matter in combos
+_COMMON = dict(lt="LT", rt="RT", ls="left stick", rs="right stick", guide="Home", up="up", down="down", left="left",
+               right="right")
+_SONY = {**_COMMON, "lt": "L2", "rt": "R2", "ls": "L3", "rs": "R3", "guide": "PS"}
+for _family, _names in LABELS.items():
+    _names.update(_SONY if _family in ("playstation", "ps5") else
+                  {**_COMMON, "lt": "L2", "rt": "R2", "ls": "L3", "rs": "R3"} if _family in ("steam", "stadia") else
+                  {**_COMMON, "lt": "ZL", "rt": "ZR"} if _family == "nintendo" else _COMMON)
+
 # Settings > Button names ("" follows the controller)
 CHOICES = {"": "Automatic", "steam": "Steam Deck", "xbox": "Xbox", "playstation": "PlayStation 4",
            "ps5": "PlayStation 5", "nintendo": "Nintendo Switch", "stadia": "Stadia"}
@@ -52,3 +61,10 @@ def text_label(family: str, action: str) -> str:
     """Plain-text name, for places that can't draw shapes (e.g. the browser's hint bar)."""
     lab = label(family, action)
     return {"cross": "✕", "circle": "○", "square": "□", "triangle": "△"}.get(lab, lab)
+
+
+def combo_label(family: str, buttons) -> str:
+    """"View + R1": the button you hold comes first."""
+    first = ("select", "guide", "start", "lt", "lb", "ls", "rs")
+    return " + ".join(text_label(family, b) for b in sorted(
+        buttons, key=lambda b: (first.index(b) if b in first else len(first), b)))

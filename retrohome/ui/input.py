@@ -34,6 +34,10 @@ PAD_BUTTONS = {
     pygame.CONTROLLER_BUTTON_DPAD_LEFT: LEFT, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: RIGHT,
 }
 
+# Every button there is, for combos while a game runs
+ALL_BUTTONS = {**PAD_BUTTONS, pygame.CONTROLLER_BUTTON_LEFTSTICK: "ls", pygame.CONTROLLER_BUTTON_RIGHTSTICK: "rs"}
+TRIGGERS = {pygame.CONTROLLER_AXIS_TRIGGERLEFT: "lt", pygame.CONTROLLER_AXIS_TRIGGERRIGHT: "rt"}
+
 REPEAT_DELAY = 0.38
 REPEAT_RATE = 0.075
 FAST_AFTER = 1.6
@@ -64,6 +68,7 @@ class Input:
         self.detected = "steam" if self.on_deck else "xbox"     # family of the pad used most recently
         self.chosen = ""                # family picked in Settings, if any
         self.families = {}              # joystick instance id -> family
+        self.names = []                 # what the connected controllers call themselves
         self.enabled = True
         for i in range(pygame.joystick.get_count()):
             self._add_device(i)
@@ -92,6 +97,8 @@ class Input:
             except Exception:
                 pass
         self.families[iid] = self.detected = family_from_name(name, self.on_deck)
+        if name and name not in self.names:
+            self.names.append(name)
         if iid in self.controllers or iid in self.joysticks:
             return
         if is_pad:
@@ -184,6 +191,18 @@ class Input:
             else:
                 self._axis(src, event.value, UP, DOWN, out)
         return out
+
+    @staticmethod
+    def pressed(event):
+        """(button, down) for any controller button or trigger, or None. For combos, which also use buttons
+        that do nothing in RetroHome's own menus."""
+        if event.type in (pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP):
+            b = ALL_BUTTONS.get(event.button)
+            return (b, event.type == pygame.CONTROLLERBUTTONDOWN) if b else None
+        if event.type == pygame.CONTROLLERAXISMOTION and event.axis in TRIGGERS:
+            v = event.value / 32767.0 if abs(event.value) > 1.5 else event.value
+            return TRIGGERS[event.axis], v > 0.5
+        return None
 
     def _axis(self, src, v, neg, pos, out):
         cur = self.held.get(src)

@@ -165,7 +165,15 @@ sound → Button names*.
 
 ## How games are launched
 
-RetroHome auto-detects EmuDeck's emulators:
+*Settings → Emulators and browser → Emulators* shows what's installed, what your games still need, and
+updates. Starting a game without its emulator offers to install it. RetroHome gets them from:
+
+* **Steam Deck / Linux** – Flathub, for your user only (no password). DuckStation comes from its own
+  releases, into `~/Applications`
+* **Windows** – each emulator's official release, into `Emulation/Emulators`
+* **RetroArch's cores** – RetroArch's own server
+
+BIOS files go in `Emulation/bios`. An emulator you already have is always used as it is:
 
 * **Steam Deck / Linux** – EmuDeck's launcher scripts in `Emulation/tools/launchers/`, falling back
   to Flatpaks, AppImages in `~/Applications`, or anything on your PATH. RetroArch cores are found in
@@ -191,6 +199,32 @@ shows the path and which systems are ready):
 ```
 
 Placeholders: `{rom}` (full path), `{romname}` (file name without extension), `{romdir}`.
+
+## In-game menu and combos
+
+| Combo | |
+|---|---|
+| L3 + R3 (press both sticks) | Pause and open the menu |
+| Select + R1 | Save state |
+| Select + L1 | Load state |
+| Select + R2 | Fast-forward on / off |
+| Select + Start | Quit (asks first) |
+
+Change them in *Settings → Emulators and browser → In-game button combos*. They work in every game you
+start from RetroHome, because RetroHome itself watches for them:
+
+* **RetroArch** gets network commands. If it has its own combos (EmuDeck sets those up), they're off while
+  RetroHome runs it, so nothing happens twice; its settings file isn't changed. Settings you change in
+  RetroArch's own menu are then only kept if you save them there (*Configuration File → Save Current
+  Configuration*).
+* **Other emulators** get the key they use for it. If PCSX2 or DuckStation has the action on the controller
+  already, RetroHome leaves it to them; *Emulators → (the emulator) → Use RetroHome's buttons* changes that.
+* Loading states is off in RetroAchievements' hardcore mode. That's their rule, in every emulator.
+
+**Buttons.** RetroArch and PPSSPP recognise controllers by themselves. RetroHome gives Dolphin, PCSX2 and
+DuckStation a layout when it installs them. For ones that were set up before, choose *Use RetroHome's
+buttons*; it copies their settings first and *Undo RetroHome's buttons* puts them back. The other emulators
+keep their own controller settings.
 
 ## Only games with achievements
 

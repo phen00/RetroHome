@@ -1,13 +1,12 @@
 """Achievement pop-ups over the running game.
 
 This runs as its own small program (RetroHome --popup) for as long as a game does. It gets one line of
-JSON per achievement on its standard input: {"title", "description", "percent", "badge"}. A window that
-floats above everything, never takes the focus and ignores every click shows them one by one, with a chime.
+JSON per achievement on its standard input: {"title", "description", "percent", "badge", "sound"}. A window that
+floats above everything, never takes the focus and ignores every click shows them one by one, with a sound.
 
 The badge pops up in a circle, the circle stretches into a bar with the name and how many players have it,
 that gives way to the description, and it all folds up again.
 """
-import array
 import contextlib
 import ctypes
 import json
@@ -18,7 +17,7 @@ import sys
 import threading
 import time
 
-from .paths import IS_WINDOWS, in_gaming_mode, set_own_env
+from .paths import IS_WINDOWS, in_gaming_mode, resource, set_own_env
 
 SIZE = (760, 132)               # the canvas, in RetroHome's logical pixels
 HEIGHT, WIDTH = 84, 640         # the bar when it's fully open
@@ -111,43 +110,26 @@ def load_badge(path):
 
 
 # ---------------------------------------------------------------- the sound
-RATE = 44100
-# (frequency, start, length, loudness): a soft knock, then three bells climbing into an open chord
-CHIME = [(185.0, 0.0, 0.16, 0.8), (554.4, 0.05, 0.9, 0.5), (740.0, 0.13, 1.1, 0.5), (1108.7, 0.22, 1.5, 0.6)]
-RARE_CHIME = [*CHIME, (1480.0, 0.32, 1.7, 0.45), (2217.5, 0.42, 1.6, 0.25)]
-BELL = ((1.0, 1.0, 1.0), (2.0, 0.35, 0.7), (3.01, 0.16, 0.45), (5.4, 0.06, 0.2))      # overtone, loudness, length
-
-
-def chime(notes):
-    out = [0.0] * int(RATE * max(start + length for _, start, length, _ in notes))
-    for freq, start, length, loud in notes:
-        for over, amp, lasts in BELL:
-            n, first, step = int(RATE * length * lasts), int(RATE * start), 2 * math.pi * freq * over / RATE
-            for i in range(min(n, len(out) - first)):
-                out[first + i] += loud * amp * min(1.0, i / 90) * (1 - i / n) ** 3 * math.sin(step * i)
-    top = max(map(abs, out))
-    return array.array("h", (int(15000 * v / top) for v in out))
+# assets/sounds, made by tools/make_sounds.py; each has a bigger version for rare achievements
+SOUNDS = {"crown": "Crown", "ascend": "Ascend", "spark": "Spark", "": "Off"}
+VOLUME = 0.7
 
 
 class Player:
-    """Holds the sound card only while a chime plays."""
+    """Holds the sound card only while a sound plays."""
 
-    def __init__(self):
-        self.waves = {}
-        threading.Thread(target=self._prepare, daemon=True).start()
-
-    def _prepare(self):
-        self.waves = {False: chime(CHIME), True: chime(RARE_CHIME)}
-
-    def play(self, rare):
+    @staticmethod
+    def play(name, rare):
         import pygame
-        if not self.waves:
+        if name not in SOUNDS or not name:
             return
         try:
-            pygame.mixer.init(RATE, -16, 1, 1024)
-            pygame.mixer.Sound(buffer=self.waves[rare]).play()
-        except (pygame.error, NotImplementedError):
-            pass
+            pygame.mixer.init(44100, -16, 2, 1024)
+            sound = pygame.mixer.Sound(str(resource("assets", "sounds", f"{name}{'-rare' if rare else ''}.ogg")))
+            sound.set_volume(VOLUME)
+            sound.play()
+        except (pygame.error, NotImplementedError, OSError):
+            pass                    # no sound card: the picture will do
 
     @staticmethod
     def stop():
@@ -297,7 +279,7 @@ def show(window, item, player=None):
     badge = load_badge(item.get("badge"))
     percent = item.get("percent")
     if player:
-        player.play(percent is not None and percent < RARE)
+        player.play(item.get("sound", "crown"), percent is not None and percent < RARE)
     start = time.monotonic()
     window.paint(draw(item, badge, 0.0).real)
     window.show()

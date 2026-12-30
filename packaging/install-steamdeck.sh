@@ -30,15 +30,25 @@ Categories=Game;Emulator;
 EOF
 update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 
+echo
+echo "Installed!  RetroHome is in your application menu (Games)."
+# SteamOS's own "Add to Steam" (what the right-click menu uses)
+if command -v steamos-add-to-steam >/dev/null 2>&1 && \
+        steamos-add-to-steam "$HOME/.local/share/applications/retrohome.desktop" >/dev/null 2>&1; then
+    cat <<EOF
+
+It's being added to your Steam library too. Go back to Game Mode and look for it under
+Library > Non-Steam. If it isn't there, add it by hand:
+EOF
+else
+    echo
+    echo "To use it in Game Mode:"
+fi
 cat <<EOF
-
-Installed!  RetroHome is now in your application menu (Games).
-
-To use it in Game Mode:
   1. Open the Steam app (still in Desktop Mode).
   2. Games > Add a Non-Steam Game to My Library...
   3. Tick "RetroHome" and click "Add Selected Programs".
-  4. Back in Game Mode, open it from your Library (Non-Steam).
-     If the controls don't work, set the controller layout to "Gamepad".
+
+If the controls don't work in Game Mode, set the controller layout to "Gamepad".
 
 EOF

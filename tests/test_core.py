@@ -24,7 +24,7 @@ def test_settings_survive_a_restart():
     c.record_play("snes/a.sfc", 90)
     again = Config()
     assert (again["name"], again["rom_dir"], again["ra_user"]) == ("Ana", "/roms", "ana")
-    assert again.is_fav("snes/a.sfc") and again.playtime("snes/a.sfc") == 90
+    assert again.is_fav("snes/a.sfc") and again["history"]["snes/a.sfc"]["playtime"] == 90
 
 
 def test_settings_from_the_first_version_become_a_profile():

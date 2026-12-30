@@ -403,14 +403,6 @@ def focus_ring(dst, rect, radius=6):
     rrect(dst, accent, pygame.Rect(rect).inflate(12, 12), radius + 5, 3)
 
 
-def hairline(dst, a, b):
-    """A one-pixel divider, horizontal or vertical."""
-    t, k = _target(dst)
-    (x0, y0), (x1, y1) = _sp(a, k), _sp(b, k)
-    w = max(1, round(k))
-    t.fill((28, 28, 30), (x0, y0, max(w, x1 - x0), max(w, y1 - y0)), special_flags=pygame.BLEND_RGB_ADD)
-
-
 def progress_bar(dst, rect, frac, fg=None, bg=(255, 255, 255, 40), radius=None):
     """fg defaults to the highlight colour."""
     rect = pygame.Rect(rect)

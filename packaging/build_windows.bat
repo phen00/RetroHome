@@ -37,6 +37,7 @@ for /f "delims=" %%v in ('call "%VPY%" -c "import retrohome; print(retrohome.__v
 echo Building RetroHome %VERSION% ...
 
 "%VPY%" -m PyInstaller --noconfirm --clean --distpath dist --workpath build\pyinstaller packaging\RetroHome.spec || goto :fail
+start /wait "" dist\RetroHome\RetroHome.exe --self-test || goto :fail
 copy /y README.md dist\RetroHome\README.md >nul
 copy /y CHANGELOG.md dist\RetroHome\CHANGELOG.md >nul
 

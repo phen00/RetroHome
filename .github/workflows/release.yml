@@ -1,71 +1,37 @@
-# Builds RetroHome for Windows and Linux/Steam Deck on GitHub's servers.
-# Push a tag like v1.0.0 (or press "Run workflow" on the Actions tab) and the finished
-# .zip / .tar.gz appear under Actions > this run > Artifacts, and on the Releases page for tags.
+# When a version tag (v1.2.3) is pushed or published on the Releases page: build both versions and
+# attach them to that release, with its section of CHANGELOG.md as the description.
 name: Build release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: windows
-          - os: ubuntu-22.04          # older glibc = runs on SteamOS and most distros
-            name: linux-steamdeck
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        shell: cmd
-        env:
-          CI: "1"
-        run: packaging\build_windows.bat
-      - name: Build (Linux / Steam Deck)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
-            libxcb-keysyms1 libxcb-shape0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
-          bash packaging/build_linux.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RetroHome-${{ matrix.name }}
-          path: |
-            dist/*.zip
-            dist/*.rar
-            dist/*.tar.gz
-          if-no-files-found: error
+    uses: ./.github/workflows/build.yml
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           path: out
           merge-multiple: true
       - name: Release notes = this version's section of CHANGELOG.md
         run: |
-          ver="${GITHUB_REF_NAME#v}"
-          awk -v v="$ver" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
+          awk -v v="${TAG#v}" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md for changes." > notes.md
           cat notes.md
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: out/*
-          body_path: notes.md
+      - name: Attach the builds
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --verify-tag --notes-file notes.md
+          gh release upload "$TAG" out/* --clobber
+          gh release edit "$TAG" --notes-file notes.md

@@ -19,9 +19,8 @@ installed alongside).
 **On the Steam Deck / Linux:** in Desktop Mode run `bash packaging/build_linux.sh` in Konsole →
 `dist/RetroHome-<version>-Linux-SteamDeck-x86_64.tar.gz`, which contains `install-steamdeck.sh`.
 
-**Automatically on GitHub:** push the project to a GitHub repository, then push a tag
-(`git tag v1.0.0 && git push --tags`) or press *Run workflow* on the Actions tab. GitHub builds both
-versions and attaches them to a Release (`.github/workflows/release.yml`).
+**Automatically on GitHub:** publish a release with a new tag such as `v1.2.3`. GitHub builds both
+versions and attaches them to it (`.github/workflows/release.yml`).
 
 Release builds include the RA Library browser, so they're large (~250 MB unpacked).
 Each release's description is that version's section of `CHANGELOG.md` - add a `## x.y.z` section
@@ -42,15 +41,20 @@ Desktop Mode:
 
 Any platform: `python -m pip install pygame-ce` then `python run.py`.
 
+**Working on RetroHome:** `python -m pip install -r requirements-dev.txt`, then `pytest` runs the test
+suite (no window, no internet needed) and `ruff check .` checks the code. GitHub runs both on every push,
+and builds both versions.
+
 ## First run
 
 1. **ROM folder** – it finds existing `Emulation/roms` folders (internal storage, SD card, any
    drive letter on Windows). You can browse to another folder with the controller, or have it
    create a new one with EmuDeck's per-system sub-folders (`nes`, `snes`, `psx`, …).
-2. **RetroAchievements** – enter your username and your **Web API key** (retroachievements.org →
-   Settings → Keys). This is read-only and used for the tracker; you still sign in to
-   RetroAchievements inside RetroArch / your emulators so they can actually unlock achievements.
-   You can skip this and do it later in Settings.
+2. **RetroAchievements** – choose *Sign in with password* and sign in on their page; RetroHome picks
+   up your Web API key from there. (Or type your username and Web API key yourself, from
+   retroachievements.org → Settings → Keys.) The key is read-only and used for the tracker; you still
+   sign in to RetroAchievements inside RetroArch / your emulators so they can actually unlock
+   achievements. You can skip this and do it later in Settings.
 
 ## Users and accounts
 
@@ -91,17 +95,21 @@ started from RetroHome); left/right or LB/RB switch
 tabs, and A on a trophy opens that game's achievement list. In the achievement tracker, A opens
 a game's achievement list (even for games not in your library) and X jumps to it in your library.
 
-## Home screen cards
+## Home screen
 
-Below the game info are three cards (move down to reach them, A to open):
+From top to bottom:
 
-* **Continue hunting** – games you've started but not finished; opens the achievement tracker
-* **New on RetroAchievements** – the newest achievement sets on the site (from RetroAchievements'
-  list of finished set claims, refreshed hourly). In the full list, A shows a set's achievements
-  and X gets the game through the built-in browser, or plays it if it's already in your library
-* **Friends** – who's playing right now, same order as the full Friends list, which A opens
+* **The bar** – your profile, the game library, the RA Library, search and settings
+* **The selected game** – Play, favourite (X) and achievements (Y)
+* **Tabs** – Home, the RA Library, favourites and every console you have games for (LB/RB from anywhere)
+* **The shelf** – your games, as boxes in their real shapes
+* **Three cards** – *Continue hunting* (the game you were last working on; opens the achievement
+  tracker), *New on RetroAchievements* (the newest achievement sets, refreshed hourly) and *Friends*
+  (who's playing right now)
+* **Your level and XP** along the bottom
 
-Your level and XP are shown in a bar along the bottom of the home screen.
+**Start** opens the quick menu here and on every other main screen. So does the Xbox / PS button, where
+the system doesn't keep it for itself.
 
 ## Friends
 
@@ -121,7 +129,7 @@ Friends only show as playing when their emulator is connected to RetroAchievemen
 RetroHome draws everything at your screen's real resolution and fits the layout to its shape:
 16:10 (Steam Deck), 16:9, ultrawide 21:9 and 4:3 all fill the screen with no black bars, and
 text stays sharp on 1440p/4K. Drag the window edge, use **Ctrl +** / **Ctrl −**, or
-*Settings → Window size* (A bigger, X smaller). F11 toggles fullscreen.
+*Settings → Screen and sound → Window size* (A bigger, X smaller). F11 toggles fullscreen.
 
 ## After you play
 
@@ -143,12 +151,17 @@ Steam Deck). The table uses Xbox positions: A = bottom button (✕ on PlayStatio
 | B | Esc | Back |
 | X | X | Favourite |
 | Y | Y | Achievements for this game |
-| LB / RB | Q / E | Previous / next category |
-| Select / View / Back / Share / Create / − | Tab | Game Library grid |
-| Start / Menu / Options / + | M / F1 | Settings |
+| LB / RB | Q / E | Previous / next tab |
+| Select / View / Back / Share / Create / − | Tab | Game library |
+| Start / Menu / Options / + | M / F1 | Quick menu |
 | | F11 | Toggle fullscreen |
 
-Move **up** to reach the category bar, **down** to reach the achievement tracker cards.
+**Touch:** tap something to select it, tap it again to open it, and drag to scroll. The button prompts are
+buttons too. A mouse works the same way.
+
+On the Steam Deck, Steam presents every controller as an Xbox 360 pad, so RetroHome assumes the Deck's
+own buttons there. Playing docked with another controller? Pick its names in *Settings → Screen and
+sound → Button names*.
 
 ## How games are launched
 
@@ -224,7 +237,8 @@ Home/PS button closes the browser.
 
 While you browse, the background slowly rotates through screenshots and title screens of the
 selected game (from libretro-thumbnails, RetroAchievements, and any media you scraped with
-ES-DE). Turn this off in Settings to get the blurred box art instead.
+ES-DE). Turn off *Settings → Screen and sound → Game
+screenshots* to get the blurred box art instead.
 
 Box art is looked up in this order, then cached:
 1. Media you already scraped with EmuDeck / ES-DE (`Emulation/tools/downloaded_media/<system>/covers`).
@@ -232,17 +246,15 @@ Box art is looked up in this order, then cached:
    match against that system's thumbnail list.
 3. RetroAchievements box art for games matched to an achievement set.
 
-Games with no art get a generated tile. *Settings → Retry missing box art* tries again.
+Games with no art get a generated tile. *Settings → Games → Find missing pictures* tries again.
 
 ## Achievements
 
 Games are matched to RetroAchievements by ROM hash (cartridge systems, plus PSP, PS2 and PS1
 discs in .iso / .cso / .bin / .cue / .m3u / .pbp, using the same rules as RetroArch) or by title
 (everything else, including .chd). Numbered file names like `2239 - Metal Gear Solid - Peace
-Walker (Europe)` are handled. The home screen shows, for the selected game, your progress, points,
-badges of what's next and the next achievement's description; plus tracker cards for your profile,
-recently unlocked achievements and games you're partway through. Progress refreshes automatically
-when you close a game.
+Walker (Europe)` are handled. The home screen shows how many achievements you have in the
+selected game. Progress refreshes automatically when you close a game.
 
 ## Updates
 
@@ -258,6 +270,6 @@ it tells you to download the update instead.)
 ## Files
 
 * Settings: `%APPDATA%\RetroHome\config.json` or `~/.config/retrohome/config.json`
-  (your RA key is stored here in plain text).
+  (your RA key is stored here in plain text), with the last good copy in `config.backup.json`.
 * Cache (art, RA game lists): `%LOCALAPPDATA%\RetroHome\cache` or `~/.cache/retrohome`.
 * Steam Deck log: `retrohome.log` next to `RetroHome.sh`.

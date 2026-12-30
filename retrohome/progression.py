@@ -60,7 +60,6 @@ def earned(a: dict) -> str:
 class Tally:
     """How far along one game is."""
     got: int = 0
-    got_hc: int = 0
     total: int = 0
     points: int = 0
     points_total: int = 0
@@ -70,17 +69,13 @@ class Tally:
     def frac(self):
         return self.got / self.total if self.total else 0.0
 
-    @property
-    def complete(self):
-        return bool(self.total) and self.got >= self.total
-
 
 def tally(prog: dict) -> Tally:
     """Count up a game's progress (API_GetGameInfoAndUserProgress)."""
     achs = list((prog.get("Achievements") or {}).values())
     mine = [a for a in achs if earned(a)]
     got, hc = len(mine), sum(1 for a in mine if a.get("DateEarnedHardcore"))
-    return Tally(got, hc, len(achs), sum(int(a.get("Points") or 0) for a in mine),
+    return Tally(got, len(achs), sum(int(a.get("Points") or 0) for a in mine),
                  sum(int(a.get("Points") or 0) for a in achs),
                  award_from_ra(prog.get("HighestAwardKind"), got, hc, len(achs)))
 

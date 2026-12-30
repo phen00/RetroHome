@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0 — 2026-12-30
+**A new look**
+- Your games stand on a shelf as boxes in their real shapes, over full-screen game art with crisp pixels
+- **Quick menu:** press Start (or the Xbox / PS button) on any main screen for your library, friends,
+  settings and quit
+- Settings are sorted into categories. New: highlight colour, button names, menu sounds and animations
+- Shortcuts to your library, the RA Library, search and settings at the top of the home screen
+- A game's achievement page says what kind of game it is and how long it usually takes to beat
+
+**Steam Deck**
+- **Touchscreen:** tap games, tabs and button prompts, and drag to scroll
+- Battery level next to the clock
+- Prompts show the Deck's own button names in Gaming Mode
+- Time the Deck spends asleep no longer counts as play time
+- Uses less power when you're not pressing anything
+- Arrows and ticks no longer show up as empty boxes
+- The installer adds RetroHome to Steam by itself
+
+**Fixed**
+- A damaged settings file no longer wipes your users, favourites and play time: RetroHome goes back to
+  its last good copy
+- A second controller could stop working after another one was unplugged
+- Closing the browser while a download was unpacking could lose the game. It now finishes first, and
+  asks before cancelling a download
+- When RetroAchievements asks RetroHome to slow down, it waits and tries again instead of giving up
+- When your RetroHome account signs out, RetroHome tells you instead of quietly not syncing
+- Memory use kept growing while browsing large libraries on big screens
+
 ## 1.0.17 — 2026-11-02
 - Fixed Wii and GameCube games named only by their game code (like `RMGE01.wbfs` in a
   `Super Mario Galaxy [RMGE01]` folder) not being recognised: RetroHome now reads the game's name

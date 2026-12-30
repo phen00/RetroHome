@@ -61,6 +61,8 @@ class Home(Screen):
             if not self.cats:
                 self.cats = [("home", "Home", [])]
             self.cats.insert(1, ("ralib", "RA Library", []))
+        if lib.visible(self.app.only_ra):
+            self.cats.insert(1, ("library", "Library", []))
         self.lib_version = key
         keys = [c[0] for c in self.cats]
         self.cat_i = keys.index(cur_key) if cur_key in keys else 0
@@ -113,6 +115,8 @@ class Home(Screen):
                 self._snap()
             elif a in ("right", "up"):              # past the last tab, or up: the bar, on your profile
                 self.focus, self.bar_i = "bar", 0
+            elif a == "a" and self.door:
+                self._open_grid()
             elif a in ("down", "a"):
                 self.focus = "row"
         elif self.focus == "bar":
@@ -138,7 +142,7 @@ class Home(Screen):
                 if g:
                     self.app.launch(g)
                     return
-                if not self.games and self._ralib_index() is not None:
+                if not self.games and not self.door and self._ralib_index() is not None:
                     self.cat_i = self._ralib_index()        # nothing here yet: go and get some games
                 self._open_grid()
             elif a in ("x", "y"):
@@ -199,11 +203,13 @@ class Home(Screen):
         return keys.index("ralib") if "ralib" in keys else None
 
     @property
-    def on_ralib(self):
-        return bool(self.cats) and self.cats[self.cat_i][0] == "ralib"
+    def door(self):
+        """"library" or "ralib" on the tabs that open a screen of their own, else ""."""
+        key = self.cats[self.cat_i][0] if self.cats else ""
+        return key if key in ("library", "ralib") else ""
 
     def _open_grid(self):
-        if self.on_ralib:
+        if self.door == "ralib":
             self.app.push(Store(self.app))
             return
         self.app.push(LibraryGrid(self.app, self.cats[self.cat_i][0] if self.cats else "home",
@@ -277,7 +283,7 @@ class Home(Screen):
     def draw(self, s):
         self.back.draw(s, self._art_game(), self.settled)
         self._draw_tabs(s, self._draw_bar(s))
-        if not self.cats or (not self.games and not self.on_ralib):
+        if not self.cats or (not self.games and not self.door):
             self._draw_empty(s)
             return
         self._draw_row(s)
@@ -286,11 +292,13 @@ class Home(Screen):
             logo = self.app.artwork.logo(g) if self.app.artwork and self.settled else None
             draw_game(self.app, s, g, logo, self.logo_fade, self.btn_i if self.focus == "game" else None,
                       self._tap_button)
-        elif self.on_ralib:
+        elif self.door == "ralib":
             draw_library(self.app, s, "RetroAchievements library", "Every game with achievements, on every console")
         else:
-            n = len(self.games)
-            draw_library(self.app, s, "Game library", f"{n} game{'s' if n != 1 else ''}")
+            games = self.app.library.visible(self.app.only_ra) if self.door else self.games
+            n, m = len(games), len({g.system.folder for g in games})
+            draw_library(self.app, s, "Game library", f"{n} game{'s' if n != 1 else ''}"
+                         + (f" on {m} consoles" if m > 1 else ""))
         draw_cards(self.app, s, self.track_i if self.focus == "cards" else None, self._tap_card)
         status = self.app.library.scan_status or self.app.ra.match_status
         if status:
@@ -364,6 +372,8 @@ class Home(Screen):
         self.app.sounds.play("tab")
         self.cat_i, self.focus = i, "row"
         self._snap()
+        if self.door:
+            self._open_grid()
 
     def _draw_empty(self, s):
         lib = self.app.library
@@ -421,9 +431,11 @@ class Home(Screen):
     def hints(self):
         if not self.cats:
             return [("y", "Rescan"), ("start", "Quick menu")]
+        if self.focus == "tabs" and self.door:
+            return [("a", "Open"), *self.PROMPTS["tabs"][1:]]
         if self.focus != "row" or self.cur_game():
             return self.PROMPTS[self.focus]
-        if not self.games and not self.on_ralib and self._ralib_index() is not None:
+        if not self.games and not self.door and self._ralib_index() is not None:
             return [("a", "Open RA Library"), ("y", "Rescan"), ("start", "Quick menu")]
         return [("a", "Open"), ("start", "Quick menu")]     # the RA Library or the grid of every game
 
@@ -454,7 +466,7 @@ class Home(Screen):
             radius = round(14 + 6 * (r.w - SMALL) / (BIG - SMALL))
             if i == n:                          # the last tile opens the library
                 gfx.rrect(s, (30, 32, 39, 225), r, radius)
-                icons.draw(s, icons.trophy if self.on_ralib else icons.library, r.center, r.w * 0.36, gfx.TEXT)
+                icons.draw(s, icons.trophy if self.door == "ralib" else icons.library, r.center, r.w * 0.36, gfx.TEXT)
             elif r.w in (BIG, SMALL):
                 s.blit(tile_surface(self.app, self.games[i], r.w, radius), r)
             else:

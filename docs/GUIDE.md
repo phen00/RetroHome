@@ -99,7 +99,8 @@ a game's achievement list (even for games not in your library) and X jumps to it
 
 From top to bottom:
 
-* **Tabs** – Home, the RA Library, favourites and every console you have games for (LB/RB from anywhere).
+* **Tabs** – Home, your Library, the RA Library, favourites and every console you have games for (LB/RB from
+  anywhere). **Library** opens all your games, with your consoles in a list on the left (press left to get to it)
   To the right of them: your profile, search and settings
 * **Your games** – press A to play one
 * **The selected game's page** – its art over the whole screen, its logo if there is one, and how long you've
@@ -253,9 +254,9 @@ choice. Games that already have an `.m3u` playlist work the same as before.
 
 ## RetroAchievements Library
 
-The **RA Library** tab (second on the home bar when you're signed in to RetroAchievements) works like a
-store. Its shelves are the newest achievement sets, every console, and the biggest sets for each console
-(the ones you have games for come first). **See all** at the end of a shelf lists every game on that
+The **RA Library** tab (when you're signed in to RetroAchievements) works like a store. Its shelves are the
+newest achievement sets, the most popular consoles (with **All consoles** at the end of the row), and the
+biggest sets for each console. **See all** at the end of a shelf lists every game on that
 console: **Y** filters (all / not in library / in library) and LB/RB jump between letters.
 
 A game's page has its pictures, its achievements and its details. **Download** opens it in RetroHome's

@@ -57,7 +57,7 @@ def draw_name(app, s, g, logo, fade, bottom):
         im.set_alpha(int(255 * fade))           # not None: that would draw its empty parts, too
         s.blit(im, (LEFT + round(14 * (1 - fade)), bottom - im.get_height()))
     else:
-        _big_words(s, g.display_title, bottom)
+        big_words(s, g.display_title, bottom)
 
 
 def draw_game(app, s, g, logo, fade, chosen, on_tap, y=None, kind=None, buttons=BUTTONS, main="Play"):
@@ -84,7 +84,7 @@ def draw_game(app, s, g, logo, fade, chosen, on_tap, y=None, kind=None, buttons=
     _numbers(app, s, g, prog, y + PLAY_H / 2)
 
 
-def _big_words(s, words, bottom):
+def big_words(s, words, bottom):
     for i, ln in enumerate(reversed(gfx.wrap(words, 54, min(820, gfx.W - 2 * LEFT), max_lines=2))):
         gfx.blit_text(s, ln, (LEFT - 3, bottom + 12 - i * 62), 54, gfx.TEXT, anchor="bottomleft")
 
@@ -92,7 +92,7 @@ def _big_words(s, words, bottom):
 def draw_library(app, s, title, line):
     """The page of the last tile, which opens a library instead of a game."""
     y = card_rect(0).y - 34 - PLAY_H
-    _big_words(s, title, y - 58)
+    big_words(s, title, y - 58)
     gfx.blit_text(s, line, (LEFT, y - 32), 19, gfx.TEXT_DIM, anchor="midleft")
     r = pygame.Rect(LEFT, y, PLAY_W, PLAY_H)
     pill(s, r, "Open", False, 22)

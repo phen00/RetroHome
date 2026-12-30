@@ -33,7 +33,7 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     d.settle()
     for _ in range(4):
         d.press("rb", "down", "up")
-    d.press("b", "up", "up", "up", "right", "a", "a")
+    d.press("b", "up", "up", "up", "right", "right", "a")
     assert d.screen == "Store"
     d.settle()
     d.press("right", "left", "a")
@@ -325,7 +325,7 @@ def test_only_games_with_achievements_until_switched_on(make_app, roms):
 def test_favourites_and_tabs(make_app, roms):
     d = make_app(roms)
     d.press("x")
-    assert [c[0] for c in d.app.top.cats][:3] == ["home", "ralib", "favs"]
+    assert [c[0] for c in d.app.top.cats][:4] == ["home", "library", "ralib", "favs"]
     d.press("x")
     assert "favs" not in [c[0] for c in d.app.top.cats]
 
@@ -340,7 +340,7 @@ def test_empty_library_offers_the_ra_library(make_app, tmp_path):
 
 def test_search_every_console(make_app, roms):
     d = make_app(roms)
-    d.press("rb", "a")
+    d.press("rb", "rb", "a")
     d.settle(until=lambda: d.app.top.consoles)
     d.press("y")
     assert d.screen == "Keyboard"
@@ -358,10 +358,71 @@ def launch_with(d, monkeypatch, *code):
     monkeypatch.setattr(d.app.emus, "resolve", lambda game, path=None: ([sys.executable, "-c", *code], "Fake emulator"))
 
 
+def test_library_button(make_app, roms):
+    """Next to Home at the top. Inside, the consoles are a list at the left."""
+    d = make_app(roms)
+    home = d.app.top
+    d.press("up", "right")
+    assert home.door == "library" and not home.games
+    d.press("a")
+    assert d.screen == "LibraryGrid"
+    lib = d.app.top
+    assert lib.names[0] == "All games" and len(lib.games) == 4 and not lib.side
+    d.press("right", "left", "left", "down")            # out of the first column, into the consoles
+    assert lib.side and lib.cat_i == 1
+    d.press(*["down"] * (len(lib.cats) - 1))
+    assert lib.cat_i == 0                               # round and round
+    d.press("up", "right")
+    assert not lib.side and lib.cat_i == len(lib.cats) - 1 and lib.games
+    d.press("rb")
+    assert lib.cat_i == 0
+    d.press("b", "down", "a")                           # the tile under it opens it, too
+    assert d.screen == "LibraryGrid"
+
+
+def test_library_with_every_console(make_app, roms):
+    """The list scrolls, and the chosen console is always in sight."""
+    from retrohome.systems import get_system
+    d = make_app(roms)
+    from retrohome.ui.screens.library_grid import LibraryGrid
+    d.app.push(LibraryGrid(d.app))
+    lib = d.app.top
+    game = lib.games[0]
+    folders = ["nes", "snes", "n64", "gc", "wii", "gb", "gbc", "gba", "nds", "psx", "ps2", "psp", "genesis", "saturn",
+               "dreamcast", "mastersystem", "gamegear", "atari2600", "arcade"]
+    lib.cats = [("home", "Home", [game]), *((f, get_system(f).label, [game]) for f in folders)]
+    lib.names = [c[1] for c in lib.cats]
+    from retrohome.ui import gfx
+    from retrohome.ui.screens.library_grid import ROW_H, TOP
+    fits = (gfx.H - 60 - TOP) // ROW_H
+    assert fits < len(lib.cats)
+    d.press("left")
+    for a in ["down"] * 22 + ["up"] * 22:
+        d.press(a)
+        assert lib.first <= lib.cat_i < lib.first + fits and 0 <= lib.first <= len(lib.cats) - fits
+
+
+def test_popular_consoles_first(make_app, roms, web, monkeypatch):
+    from retrohome.ui.screens import store
+    d = make_app(roms)
+    monkeypatch.setattr(store, "FRONT", 3)
+    d.app.push(store.Store(d.app))
+    shop = d.app.top
+    d.settle(until=lambda: shop.shelves)
+    assert [c["Name"] for c in shop.shelves[1].games] == ["Wii", "GameCube", "PlayStation"]
+    assert [x.title for x in shop.shelves[2:5]] == ["Wii", "GameCube", "PlayStation"]
+    d.press("down", *["right"] * 5, "a")
+    assert d.screen == "ConsoleList"
+    names = [c["Name"] for c in d.app.top.consoles]
+    assert len(names) == 6 and names[:-1] == sorted(names[:-1], key=str.lower) and names[-1] == "Mystery Console"
+    d.press("down", "rb", "lb", "a")
+    assert d.screen == "GameList" and d.app.top.console["Name"] == names[0]
+
+
 def test_shop_window(make_app, roms):
     """Shelves: what's new, the consoles, and the biggest sets of each console."""
     d = make_app(roms)
-    d.press("rb", "a")
+    d.press("rb", "rb", "a")
     shop = d.app.top
     d.settle(until=lambda: shop.shelves and shop.shelves[0].games)
     assert [x.title for x in shop.shelves[:2]] == ["New on RetroAchievements", "Consoles"]
@@ -791,6 +852,7 @@ def test_every_action_on_every_screen_is_safe(make_app, roms):
     home = d.app.stack[:]
     makers = [lambda: achievements.Achievements(d.app, ra_id=319), lambda: library_grid.LibraryGrid(d.app),
               lambda: store.NewSetsScreen(d.app), lambda: profile.Profile(d.app), lambda: store.Store(d.app),
+              lambda: store.ConsoleList(d.app, [{"ID": 3, "Name": "SNES", "_local": 1, "_folder": "snes"}]),
               lambda: store.GameList(d.app, {"ID": 3, "Name": "SNES"}),
               lambda: store.GamePage(d.app, d.app.library.all[0]),
               lambda: tracker.Tracker(d.app), lambda: users.UserSelect(d.app, switching=True),

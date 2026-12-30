@@ -246,10 +246,11 @@ class Grid:
     """Square tiles in rows, for screens with many games. The screen has sel and scroll, says how many
     there are with grid_size(), and draws one tile at a time."""
     TILE, GAP, NAME = 152, 20, 34       # the last one: room under a tile for its name
+    LEFT = MARGIN                       # where the tiles begin
 
     @property
     def cols(self):
-        return max(4, (gfx.W - 2 * MARGIN + self.GAP) // (self.TILE + self.GAP))
+        return max(3, (gfx.W - self.LEFT - MARGIN + self.GAP) // (self.TILE + self.GAP))
 
     def grid_move(self, a, n):
         """New selection after a direction."""
@@ -266,21 +267,21 @@ class Grid:
         f = min(1, dt * 14) if self.app.config["animations"] else 1
         self.scroll += (target - self.scroll) * f
 
-    def draw_grid(self, s, n, y0, tile, name, every_name=True):
+    def draw_grid(self, s, n, y0, tile, name, every_name=True, active=True):
         """tile(i, rect, radius) draws one; name(i) is written under it (only the selected one's unless
-        every_name)."""
+        every_name). active: the player is here, not somewhere else on the screen."""
         self.sel = max(0, min(self.sel, n - 1))
-        step = (gfx.W - 2 * MARGIN - self.TILE) / (self.cols - 1)       # from one margin to the other
+        step = (gfx.W - self.LEFT - MARGIN - self.TILE) / (self.cols - 1)       # from one margin to the other
         row_h = self.TILE + self.GAP + self.NAME
         s.set_clip((0, y0 - 14, gfx.W, gfx.H - y0 + 14))
         first = max(0, int(self.scroll // row_h)) * self.cols
         for i in range(first, n):
             row, col = divmod(i, self.cols)
-            r = pygame.Rect(round(MARGIN + col * step), int(y0 + row * row_h - self.scroll), self.TILE, self.TILE)
+            r = pygame.Rect(round(self.LEFT + col * step), int(y0 + row * row_h - self.scroll), self.TILE, self.TILE)
             if r.y > gfx.H:
                 break
             tile(i, r, 16)
-            on = i == self.sel
+            on = active and i == self.sel
             if on:
                 focus(r, 16)
             if on or every_name:

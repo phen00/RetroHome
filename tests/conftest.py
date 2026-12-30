@@ -138,7 +138,27 @@ class FakeWeb:
                     {"GameID": 5, "GameTitle": "Revision", "SetType": 1, "ClaimType": 0, "DoneTime": ra_date(10)}]
         raise AssertionError(f"unexpected RetroAchievements call: {endpoint}")
 
-    def get(self, url, timeout=20):
+    GRID_KEY = "ab" * 16
+    GRID_GAMES = {"Chrono Trigger": [(1, "Chrono Trigger", 1995), (2, "Chrono Trigger (2018)", 2018),
+                                     (3, "Chrono Trigger 2", 1995)],
+                  "Metroid Fusion": [(4, "Metroid Fusion", 2002)],
+                  "zelda": []}
+
+    def steamgriddb(self, path, q):
+        import calendar
+        if path.startswith("search/autocomplete/"):
+            found = self.GRID_GAMES.get(path[20:], [(99, "Something Else", 2020)])
+            return [{"id": i, "name": n, "types": [], "verified": True,
+                     "release_date": calendar.timegm((y, 6, 1, 0, 0, 0))} for i, n, y in found]
+        kind, _, number = path.split("/")
+        if number != "1":
+            return []
+        w, h = {"heroes": (1920, 620), "logos": (900, 300), "grids": (1024, 1024)}[kind]
+        assert q["nsfw"] == "false" and q["types"] == "static"
+        return [{"id": 1, "url": f"https://cdn2.steamgriddb.com/{kind}-{n}.png", "language": lang, "width": w,
+                 "height": h * k, "score": 1} for n, lang, k in (("ja", "ja", 1), ("small", "en", 1), ("big", "en", 2))]
+
+    def get(self, url, timeout=20, headers=None):
         from retrohome import net
         self.calls.append(url)
         for part, exc in self.fail.items():
@@ -147,6 +167,16 @@ class FakeWeb:
         p = urllib.parse.urlparse(url)
         if p.path.startswith("/API/"):
             return json.dumps(self.api(p.path[5:], dict(urllib.parse.parse_qsl(p.query)))).encode()
+        if p.netloc == "www.steamgriddb.com":
+            if (headers or {}).get("Authorization") != f"Bearer {self.GRID_KEY}":
+                raise net.HttpError(401, "Unauthorized")
+            path = urllib.parse.unquote(p.path.removeprefix("/api/v2/"))
+            return json.dumps({"success": True, "data": self.steamgriddb(
+                path, dict(urllib.parse.parse_qsl(p.query)))}).encode()
+        assert not headers, "a key was sent to someone else"
+        if p.netloc == "cdn2.steamgriddb.com":
+            return png((40, 200, 90), (1920, 620) if "heroes" in p.path else (900, 300) if "logos" in p.path
+                       else (1024, 1024))
         if "api.github.com" in url:
             return json.dumps(self.release or {}).encode()
         if p.netloc == "thumbnails.libretro.com" and p.path.endswith("/"):
@@ -290,6 +320,6 @@ def make_app(web, monkeypatch):
         for scr in d.app.stack:
             scr.closed = True                   # stops a search that is still running
         d.app.tasks.pool.shutdown(wait=True, cancel_futures=True)
-    expected = ("RAError", "SetupError", "HttpError", "AccountError", "no network")
+    expected = ("RAError", "SetupError", "HttpError", "BadKey", "AccountError", "no network")
     unexpected = [t for t in seen if not any(e in t for e in expected)]
     assert not unexpected, "\n".join(unexpected)

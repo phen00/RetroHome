@@ -39,6 +39,7 @@ GLOBAL_DEFAULTS = {
     "popup_sound": "pulse",       # popup.SOUNDS; "" is silent
     "combos": {},                 # in-game button combos that differ from ingame.DEFAULT_COMBOS
     "nintendo_letters": False,    # True: A on a Nintendo game is the button that says A
+    "sgdb_key": "",               # the player's own SteamGridDB key
     "browser_mode": {},           # browser graphics setup that works, per session ("gaming" / "desktop")
 }
 PROFILE_DEFAULTS = {

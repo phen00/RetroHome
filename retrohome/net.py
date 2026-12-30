@@ -58,8 +58,10 @@ class HttpError(OSError):
         self.retry_after = retry_after      # seconds the server asked us to wait, if it said
 
 
-def _get_once(url: str, timeout: float) -> bytes:
+def _get_once(url: str, timeout: float, headers=None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
+    for name, value in (headers or {}).items():
+        req.add_unredirected_header(name, value)        # a key must not follow a redirect to another site
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as r:
             return r.read()
@@ -68,12 +70,12 @@ def _get_once(url: str, timeout: float) -> bytes:
         raise HttpError(e.code, e.reason, float(after) if after.isdigit() else None) from None
 
 
-def get(url: str, timeout: float = 20) -> bytes:
+def get(url: str, timeout: float = 20, headers=None) -> bytes:
     """Fetch a URL (call from a worker thread). A busy or rate-limiting server gets a few more tries,
     each after a longer pause."""
     for attempt in range(RETRIES + 1):
         try:
-            return _get_once(url, timeout)
+            return _get_once(url, timeout, headers) if headers else _get_once(url, timeout)
         except HttpError as e:
             if e.code not in RETRY_CODES or attempt == RETRIES:
                 raise

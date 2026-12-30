@@ -8,7 +8,7 @@ import time
 import traceback
 from pathlib import Path
 
-from ..paths import IS_WINDOWS, in_gaming_mode, resource, set_own_env
+from ..paths import IS_WINDOWS, cache_dir, in_gaming_mode, resource, set_own_env
 
 # Before pygame loads, and only for RetroHome itself (emulators don't get these)
 set_own_env("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
@@ -34,6 +34,7 @@ from ..friends import Friends  # noqa: E402
 from ..library import Library, RAState  # noqa: E402
 from ..newsets import NewSets  # noqa: E402
 from ..padstyle import combo_label  # noqa: E402
+from ..steamgrid import SteamGridDB  # noqa: E402
 from ..tasks import Tasks  # noqa: E402
 from ..unlocks import Unlocks  # noqa: E402
 from . import gfx, widgets  # noqa: E402
@@ -386,7 +387,7 @@ class App:
         self.setup = EmulatorSetup(self.emus, self.config.emulation_dir, rom_dir)
         self.controls = Controls(self.emus, self.setup.bios_dir)
         self.artwork = Artwork(self.config.emulation_dir, rom_dir, self.tasks, ra_boxart=self.ra.boxart_for,
-                               ra_images=self.ra.images_for)
+                               ra_images=self.ra.images_for, grid=self._grid())
         self.ra.reconfigure()
         self.show(Home(self))
 
@@ -747,10 +748,21 @@ class App:
         # in few steps, so backgrounds can be cached
         gfx.set_room([round(c / 6) * 6 for c in self._room_now], self._accent())
 
+    def _grid(self):
+        key = self.config["sgdb_key"]
+        return SteamGridDB(key, cache_dir() / "steamgriddb", self.ra.year_of) if key else None
+
+    def set_art_key(self, key):
+        """Use this SteamGridDB key from now on ("": none)."""
+        self.config["sgdb_key"] = key
+        if self.artwork:
+            self.artwork.use_grid(self._grid())
+
     def room_background(self):
         """What the other screens stand on: the last game's art, far out of focus and dark. Without any,
         charcoal with a hint of colour."""
-        art = self.room_art and self.images.derive(("room", gfx.W, gfx.H), self.room_art, self._out_of_focus)
+        art = self.room_art and self.images.derive(("room", gfx.W, gfx.H), self.room_art, self._out_of_focus,
+                                                    aside=True)
         if art:
             return art
 

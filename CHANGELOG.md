@@ -13,6 +13,12 @@
 - The quick menu and in-game menu are a bar of buttons along the bottom. The in-game menu also shows the
   achievements most players get next
 
+**Artwork from SteamGridDB**
+- Large backgrounds, logos and square tiles for console games, once you turn it on in *Settings → Games →
+  SteamGridDB artwork*. It's free: sign in with Steam and RetroHome picks up your key
+- Games it doesn't have keep their screenshots and boxes, and artwork you scraped yourself always comes first
+- Fixed some large logos not showing
+
 **Cleaner look**
 - A lighter typeface and a new set of icons
 - Screenshots from old consoles are smoothed and blend into the background instead of showing as big blocks

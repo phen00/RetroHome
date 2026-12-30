@@ -40,6 +40,19 @@ def find_user(html: str = "") -> str:
     return m.group(1) if m else ""
 
 
+GRID_KEY_RE = re.compile(r"\b[0-9a-f]{32}\b")
+
+
+def find_grid_key(text: str = "", values=()) -> str:
+    """A SteamGridDB key, on their API page: in a field of its own, else in the text after "API key"."""
+    for v in values or ():
+        if GRID_KEY_RE.fullmatch((v or "").strip()):
+            return v.strip()
+    i = (text or "").lower().find("api key")
+    m = GRID_KEY_RE.search(text, i) if i >= 0 else None
+    return m.group(0) if m else ""
+
+
 def key_from_clipboard(text: str) -> str:
     t = (text or "").strip()
     return t if KEY_RE.fullmatch(t) else ""

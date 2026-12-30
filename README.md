@@ -28,7 +28,7 @@ Because downloading games on Steam Deck can be a hassle. You no longer need to e
 
 ### 🎮 A home screen worth coming back to
 - **The selected game fills the screen** with its own art and logo; your games are one tidy row on top
-- Box art, screenshots and logos fetched automatically
+- Box art, screenshots and logos fetched automatically, plus **large artwork from SteamGridDB** with a free key
 - Recently played first, favourites one press away, and a full library grid for big collections
 - A **quick menu** on Start, and a touchscreen that works everywhere
 - Fits your screen perfectly, from the Steam Deck to 1440p, 4K and ultrawide monitors

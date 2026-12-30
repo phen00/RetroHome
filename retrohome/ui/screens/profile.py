@@ -221,7 +221,7 @@ class Profile(Screen):
         """The last game you played, along the top."""
         game = next((r[0] for r in self._recent() if r[0]), None)
         art = self.app.artwork
-        shots = art.screenshots(game) if game and art else []
+        shots = art.backgrounds(game) if game and art else []
         path = shots[0] if shots else game and art and art.get(game)
 
         def make(im):
@@ -229,7 +229,7 @@ class Profile(Screen):
             top.real.blit(gfx.vgradient((gfx.W, 250), (255, 255, 255, 120), (255, 255, 255, 0)).real, (0, 0),
                           special_flags=pygame.BLEND_RGBA_MULT)
             return top
-        im = path and self.app.images.derive(("banner", gfx.W), path, make)
+        im = path and self.app.images.derive(("banner", gfx.W), path, make, aside=True)
         if im:
             s.blit(im, (0, 0))
 

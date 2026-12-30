@@ -358,6 +358,11 @@ class RAState:
             return []
         return [media_url(info.get(k, "")) for k in ("ImageIngame", "ImageTitle") if info.get(k)]
 
+    def year_of(self, game):
+        """Worker-thread helper: the year a matched game came out, or None."""
+        year = str((self._game_info(game) or {}).get("Released") or "")[:4]
+        return int(year) if year.isdigit() else None
+
     def library_completion(self, game):
         """Completion entry from the tracker list for a game, if present."""
         return self.completion_by_id.get(game.ra_game_id)

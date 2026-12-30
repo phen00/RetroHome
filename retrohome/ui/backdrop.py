@@ -48,7 +48,7 @@ class Backdrop:
         art = self.app.artwork
         if not game or not art:
             return None, False
-        shots = art.screenshots(game) if self.app.config["screenshot_backgrounds"] and settled else []
+        shots = art.backgrounds(game) if self.app.config["screenshot_backgrounds"] and settled else []
         if shots:
             return shots[self.shot_i % len(shots)], True
         return art.get(game, fetch=settled), False
@@ -59,7 +59,7 @@ class Backdrop:
         out.fill(gfx.BG)
         w, h = im.get_size()
         if shot and w >= 900 and w > h * 1.5:           # made for a wide screen
-            out.blit(gfx.cover(im, gfx.W, gfx.H), (0, 0))
+            out.blit(gfx.wide(im, gfx.W, gfx.H), (0, 0))
         else:
             # The colours of the picture, far out of focus: all there is of a box (its title would be in the
             # way), and what a small screenshot stands in. That one isn't blown up further than it must be.
@@ -81,7 +81,8 @@ class Backdrop:
         path, shot = self._picture(game, settled)
         current = self.now[0] if self.now else None
         if path and path != current:
-            surf = self.app.images.derive(("hero", gfx.W, gfx.H), path, lambda im: self._make(path, im, shot))
+            surf = self.app.images.derive(("hero", gfx.W, gfx.H), path, lambda im: self._make(path, im, shot),
+                                          aside=True)
             if surf:            # else: not decoded yet, try again next frame
                 self.before, self.now, self.fade = self.now, (path, surf), 0.0
         elif not path and current and settled:

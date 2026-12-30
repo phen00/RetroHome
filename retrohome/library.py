@@ -5,9 +5,12 @@ from collections import Counter
 from pathlib import Path
 
 from . import progression
-from .paths import cache_dir
+from .paths import cache_dir, config_dir
 from .retroach import RAError, RetroAchievements, media_url
 from .scanner import scan_library
+
+RECENT = 12             # games on the home screen
+NEW = 4                 # of those, at most this many that were added but never played
 
 
 class Library:
@@ -21,6 +24,7 @@ class Library:
         self.scanning = False
         self.scan_status = ""
         self.version = 0          # bumps when contents change
+        self.added = {}           # game.id -> when it first turned up (0: it was there from the start)
 
     def scan(self, on_done=None):
         if self.scanning:
@@ -38,6 +42,7 @@ class Library:
             self.by_system = lib
             self.all = sorted((g for gs in lib.values() for g in gs), key=lambda g: g.title.lower())
             self.by_id = {g.id: g for g in self.all}
+            self._note_new(rom_dir)
             self.scanning = False
             self.scan_status = ""
             self.version += 1
@@ -48,6 +53,39 @@ class Library:
             self.scanning = False
             self.scan_status = f"Scan failed: {e}"
         self.tasks.submit(work, callback=done, error=fail)
+
+    def _note_new(self, rom_dir):
+        """Remember when each game first turned up. The first look at a ROM folder makes nothing new. Games
+        that are gone stay known: the SD card may just be out."""
+        file, now = config_dir() / "added.json", int(time.time())
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+            folders = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            folders = {}
+        known = folders.get(str(rom_dir))
+        self.added = dict(known) if isinstance(known, dict) else {}
+        fresh = [g.id for g in self.all if g.id not in self.added]
+        if not fresh:
+            return
+        self.added.update(dict.fromkeys(fresh, now if self.added else 0))
+        try:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            part = file.with_suffix(".part")
+            part.write_text(json.dumps({**folders, str(rom_dir): self.added}), encoding="utf-8")
+            part.replace(file)
+        except OSError:
+            pass                    # then they're new again next time
+
+    def recent(self, only_ra=False) -> list:
+        """The home screen's games: what you played or added last. If that's only a few, others fill the row."""
+        shown = self.visible(only_ra)
+        played = [g for g in shown if self.config.last_played(g.id)]
+        new = [g for g in shown if self.added.get(g.id) and not self.config.last_played(g.id)]
+        new = sorted(new, key=lambda g: -self.added[g.id])[:NEW]
+        first = sorted(played + new, key=lambda g: -(self.config.last_played(g.id) or self.added[g.id]))[:RECENT]
+        ids = {g.id for g in first}
+        return first + [g for g in shown if g.id not in ids][:RECENT - len(first)]
 
     @property
     def by_ra(self) -> dict:
@@ -65,16 +103,12 @@ class Library:
         return [g for g in self.all if g.ra_game_id] if only_ra else list(self.all)
 
     def categories(self, only_ra=False):
-        """[(key, label, [games])] for the home screen chip bar."""
+        """[(key, label, [games])]: all of them, favourites, and each console."""
         shown = self.visible(only_ra)
         cats = []
-        played = [g for g in shown if self.config.last_played(g.id)]
-        played.sort(key=lambda g: -self.config.last_played(g.id))
-        played_ids = {g.id for g in played}
-        rest = [g for g in shown if g.id not in played_ids]
         if not shown:
             return cats
-        cats.append(("home", "Home", played + rest))
+        cats.append(("home", "Home", sorted(shown, key=lambda g: g.display_title.lower())))
         favs = [g for g in shown if self.config.is_fav(g.id)]
         if favs:
             cats.append(("favs", "Favourites", favs))

@@ -61,8 +61,8 @@ def test_top_bar(make_app, roms):
     assert d.screen == "Settings"
     d.press("b", "left", "left", "left")
     assert home.focus == "tabs"                     # and back to the consoles
-    d.press("down", "select")
-    assert d.screen == "LibraryGrid"
+    d.press("down", "select")                       # from any tab, Get games too
+    assert home.door == "ralib" and d.screen == "LibraryGrid"
 
 
 def test_down_goes_into_the_games_page(make_app, roms, monkeypatch):
@@ -325,7 +325,7 @@ def test_only_games_with_achievements_until_switched_on(make_app, roms):
 def test_favourites_and_tabs(make_app, roms):
     d = make_app(roms)
     d.press("x")
-    assert [c[0] for c in d.app.top.cats][:4] == ["home", "library", "ralib", "favs"]
+    assert [c[0] for c in d.app.top.cats] == ["home", "library", "ralib", "favs"]
     d.press("x")
     assert "favs" not in [c[0] for c in d.app.top.cats]
 
@@ -356,6 +356,54 @@ def test_search_every_console(make_app, roms):
 
 def launch_with(d, monkeypatch, *code):
     monkeypatch.setattr(d.app.emus, "resolve", lambda game, path=None: ([sys.executable, "-c", *code], "Fake emulator"))
+
+
+def test_home_shows_recent_games_first(make_app, roms, monkeypatch):
+    """What you played or added last, newest first; only a few of them, with the library after that."""
+    from retrohome import library
+    for i in range(30):
+        name = f"Game {i:02}"
+        (roms / "snes" / f"{name}.sfc").write_bytes(name.encode() * (i + 5))
+    d = make_app(roms, show_all_games=True)
+    app, home, lib = d.app, d.app.top, d.app.library
+
+    def row():
+        d.step()
+        return [g.title for g in home.cats[0][2]]
+    assert len(row()) == library.RECENT and not any(lib.added.values())
+    assert [c[0] for c in home.cats] == ["home", "library", "ralib"]        # consoles are in the library
+    now = time.time()
+    app.config.profile["history"] = {f"snes/Game {i:02}.sfc": {"last": now - 1000 + i, "count": 1, "playtime": 60}
+                                     for i in (20, 25, 22)}
+    lib.version += 1
+    assert row()[:3] == ["Game 25", "Game 22", "Game 20"] and len(row()) == library.RECENT
+    for n in ("Brand New", "Another New"):                                  # a download turns up at the front
+        (roms / "gba" / f"{n}.gba").write_bytes(n.encode() * 9)
+    app.rescan()
+    d.settle(until=lambda: "Brand New" in row())
+    assert set(row()[:2]) == {"Brand New", "Another New"} and row()[2] == "Game 25"
+    d.settle()
+    again = library.Library(app.config, app.tasks)                          # remembered next time
+    again.scan()
+    d.settle(until=lambda: again.all)
+    assert again.added == lib.added and sum(1 for t in lib.added.values() if t) == 2
+    # "Show on Home" from the library puts any game in the row
+    far = next(g for g in lib.all if g.title == "Game 19")
+    assert far.title not in row()
+    home._picked_from_grid("snes", far)
+    assert home.cur_game() is far and row()[0] == "Game 19"
+
+
+def test_adding_many_games_leaves_the_played_ones(make_app, roms):
+    d = make_app(roms, show_all_games=True)
+    lib = d.app.library
+    game = lib.all[0]
+    d.app.config.profile["history"] = {game.id: {"last": time.time() - 9999, "count": 1, "playtime": 60}}
+    for i in range(20):
+        (roms / "snes" / f"Bulk {i:02}.sfc").write_bytes(b"x" * (i + 99))
+    d.app.rescan()
+    d.settle(until=lambda: len(lib.all) > 20)
+    assert lib.recent().index(game) == 4
 
 
 def test_library_button(make_app, roms):

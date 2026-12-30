@@ -298,7 +298,7 @@ class BrowserOpen(Screen):
             app.dialog("The browser closed unexpectedly",
                        f"Exit code {code}" + (f" (tried {self.mode_i + 1} graphics setups)" if self.mode_i else "") +
                        (". Please send the log file to the developer." if FROZEN else
-                        ". Reinstall it from Settings > Browser for the RA Library.") +
+                        ". Reinstall it from Settings > Built-in browser.") +
                        f" Log: {browser_log()}" + (f"  ·  Last message: {said}" if said else ""))
 
     def draw(self, s):

@@ -17,7 +17,7 @@ class QuickMenu(ControlBar):
         ra = app.ra.enabled
         items = [(icons.home, "Home", app.home) if len(app.stack) > 1 else None,
                  (icons.library, "Game library", lambda: self._go(LibraryGrid)),
-                 (icons.trophy, "RA Library", lambda: self._go(Store)) if ra else None,
+                 (icons.trophy, "Get games", lambda: self._go(Store)) if ra else None,
                  (icons.search, "Search", lambda: self._go(lambda a: Store(a, search=True))) if ra else None,
                  (icons.person, "Profile", lambda: self._go(Profile)),
                  (icons.friends, "Friends", self._friends) if ra else None,

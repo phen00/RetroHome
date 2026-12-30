@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2 — 2026-12-30
+- The top of the home screen is just Home, Library, Get games and Favourites. Your consoles are in the Library
+- Home shows the games you played or added most recently, newest first, with your library at the end of the row
+- **Get games** is the new name of the RA Library
+- *All games* in the library is in alphabetical order
+
 ## 1.4.1 — 2026-12-30
 - **Library button** next to Home at the top, for all your games
 - In the library, your consoles are now a list on the left with how many games each has, so it stays easy to

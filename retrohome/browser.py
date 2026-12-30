@@ -360,7 +360,7 @@ class Browser(QMainWindow):
     def on_download(self, item: QWebEngineDownloadRequest):
         if not self.system:
             item.cancel()
-            self.status.setText("Downloads only work from a game's page in the RA Library")
+            self.status.setText("Downloads only work from a game's page in Get games")
             return
         folder = Path(self.args.rom_dir) / ".rh-downloads"
         folder.mkdir(parents=True, exist_ok=True)

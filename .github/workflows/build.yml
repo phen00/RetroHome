@@ -47,9 +47,16 @@ jobs:
             libxcb-render-util0 libxcb-image0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
             libxkbfile1 libasound2
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
+      - name: Python
+        # Not actions/setup-python: in a container it hands out the host's Python, which needs the
+        # host's newer glibc. uv's Python is self-contained and runs on anything.
+        env:
+          UV_PYTHON_BIN_DIR: /usr/local/bin
+          UV_INSTALL_DIR: /usr/local/bin
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          uv python install 3.12
+          python3.12 -c "import sys, platform; print(sys.version, platform.libc_ver())"
       - name: Build
         run: bash packaging/build_linux.sh
       - uses: actions/upload-artifact@v6

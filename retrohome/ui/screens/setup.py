@@ -63,8 +63,8 @@ class Welcome(Menu):
         super().__init__(
             app,
             "Choose your ROM folder" if from_settings else "Welcome to RetroHome",
-            "RetroHome needs EmuDeck (emudeck.com): EmuDeck installs the emulators that launch your "
-            "games. Point RetroHome at the Emulation/roms folder EmuDeck made.",
+            "The folder with a sub-folder for each console. If you use EmuDeck, that's Emulation/roms and "
+            "RetroHome uses its emulators too. If you don't, RetroHome gets the emulators for you.",
             on_back=(lambda: app.pop()) if from_settings else None,
             step="" if from_settings else "First-time setup",
         )

@@ -274,6 +274,6 @@ def make_app(web, monkeypatch):
         for scr in d.app.stack:
             scr.closed = True                   # stops a search that is still running
         d.app.tasks.pool.shutdown(wait=True, cancel_futures=True)
-    expected = ("RAError", "HttpError", "AccountError", "no network")
+    expected = ("RAError", "SetupError", "HttpError", "AccountError", "no network")
     unexpected = [t for t in seen if not any(e in t for e in expected)]
     assert not unexpected, "\n".join(unexpected)

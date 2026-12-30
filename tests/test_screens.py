@@ -329,7 +329,7 @@ def test_emulator_that_dies_straight_away_is_explained(make_app, roms, monkeypat
 def test_multi_disc_picker(make_app, roms, monkeypatch):
     d = make_app(roms)
     seen = []
-    monkeypatch.setattr(d.app.emus, "launch", lambda g, p=None: seen.append(p) or (_ for _ in ()).throw(
+    monkeypatch.setattr(d.app.emus, "launch", lambda g, p=None, *a: seen.append(p) or (_ for _ in ()).throw(
         __import__("retrohome.emulators", fromlist=["x"]).LaunchError("stop here")))
     d.app.top.idx = top_games(d).index("Final Fantasy VII")
     d.press("a")

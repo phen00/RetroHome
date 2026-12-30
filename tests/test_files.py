@@ -43,9 +43,9 @@ def test_retroarch_core(roms, tmp_path):
     assert name == "RetroArch · snes9x" and "-L" in cmd and str(cores / "snes9x_libretro.so") in cmd
 
 
-def test_missing_emulator_mentions_emudeck(roms, monkeypatch):
+def test_missing_emulator_says_where_to_get_it(roms, monkeypatch):
     monkeypatch.setenv("PATH", "")
-    with pytest.raises(emulators.LaunchError, match="EmuDeck"):
+    with pytest.raises(emulators.LaunchError, match="Install it in Settings"):
         emulators.Emulators(roms.parent).resolve(game(roms, "psx"))
 
 

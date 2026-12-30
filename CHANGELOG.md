@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0 — 2026-12-30
+**Emulators**
+- RetroHome installs the emulators your games need and keeps them up to date. EmuDeck is now optional; if you
+  use it, everything it set up keeps working as it was
+- Starting a game without its emulator offers to install it, then starts the game
+- Shows which consoles still need a BIOS file, and where it goes
+
+**In-game menu**
+- Press both sticks to pause any game: resume, save, load, fast-forward, achievements or quit
+- The same button combos in every emulator, and you can change them in Settings
+
+**Buttons**
+- One controller layout for Dolphin, PCSX2 and DuckStation, with an undo
+- Choose whether A in Nintendo games is where Nintendo has it, or the button that says A
+
 ## 1.1.0 — 2026-12-30
 **A new look**
 - Your games stand on a shelf as boxes in their real shapes, over full-screen game art with crisp pixels

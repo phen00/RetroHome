@@ -1,4 +1,5 @@
 """Tiny HTTP helpers (stdlib only)."""
+import hashlib
 import json
 import os
 import ssl
@@ -82,6 +83,47 @@ def get(url: str, timeout: float = 20) -> bytes:
 
 def get_json(url: str, timeout: float = 30):
     return json.loads(get(url, timeout).decode("utf-8", "replace"))
+
+
+class Cancelled(OSError):
+    """The player stopped a download."""
+
+
+def head(url: str, timeout: float = 20) -> dict:
+    """Just the headers of a file (lowercase names), to see whether it changed."""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as r:
+        return {k.lower(): v for k, v in r.headers.items()}
+
+
+def download(url: str, dest: Path, progress=None, cancel=None, digest="") -> dict:
+    """Stream a big file to dest and return its headers. The file only appears once it's complete, and
+    only if it matches `digest` ("sha256:...") when the server published one."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=60, context=SSL_CONTEXT) as r, open(part, "wb") as f:
+            if url.startswith("https:") and not r.geturl().startswith("https:"):
+                raise OSError("the server switched to an insecure connection")
+            headers = {k.lower(): v for k, v in r.headers.items()}
+            total, got, checksum = int(headers.get("content-length") or 0), 0, hashlib.sha256()
+            while chunk := r.read(1 << 18):
+                if cancel and cancel():
+                    raise Cancelled("Cancelled")
+                f.write(chunk)
+                checksum.update(chunk)
+                got += len(chunk)
+                if progress:
+                    progress(got, total)
+        if total and got != total:
+            raise OSError("the download was cut off")
+        if digest.startswith("sha256:") and digest[7:].lower() != checksum.hexdigest():
+            raise OSError("the download was damaged")
+        os.replace(part, dest)
+        return headers
+    finally:
+        part.unlink(missing_ok=True)
 
 
 IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")

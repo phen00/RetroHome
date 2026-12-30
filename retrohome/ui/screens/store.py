@@ -1,6 +1,7 @@
 """The RA Library: every game with achievements, to browse like a shop.
 
-  Store          shelves: what's new, every console, and the biggest sets on each console you have
+  Store          shelves: what's new, the popular consoles, and the biggest sets on each console
+  ConsoleList    every console
   GameList       everything on one console;  SearchResults, NewSetsScreen: other walls of games
   GamePage       one game: its art, pictures, achievements and details, and Play or Download
 
@@ -22,13 +23,17 @@ from ...systems import System, get_system
 from .. import gfx, icons
 from ..backdrop import Backdrop
 from ..screen import Screen
-from ..widgets import MARGIN, Grid, focus, scrim, tabs, zone
+from ..widgets import MARGIN, Grid, focus, list_rows, move, scrim, tabs, zone
 from .achievements import Achievements, about
 from .browser_host import get_game
 from .common import badge, draw_icon_slot, fmt_int, header, tile_surface, url_image
-from .home_panels import LEFT, PLAY_H, draw_game, draw_name
+from .home_panels import LEFT, PLAY_H, big_words, draw_game, draw_name
 from .keyboard import Keyboard
 
+# RetroAchievements' console ids, best known first: PS2, Wii, GameCube, PlayStation, N64, SNES, PSP, GBA, DS, NES,
+# Mega Drive, Dreamcast, Game Boy Color, Game Boy, Saturn, arcade
+POPULAR = (21, 19, 16, 12, 2, 3, 41, 5, 18, 7, 1, 40, 6, 4, 39, 27)
+FRONT = 6               # consoles on the shelf, before "All consoles"
 SETTLE = 0.3            # stay on a tile this long before its pictures are fetched
 
 
@@ -95,6 +100,11 @@ class Shelf:
     console: dict = None            # its console, for one that is loaded when it comes into view
     loading: bool = False
 
+    @property
+    def more(self):
+        """What the tile at its end is called."""
+        return "See all" if self.console else "All consoles" if self.title == "Consoles" else ""
+
 
 class Store(Screen):
     quick_menu = True
@@ -125,9 +135,11 @@ class Store(Screen):
         consoles = [{**c, "_local": here.get(int(c.get("ID") or 0), 0),
                      "_folder": folder_for_console(int(c.get("ID") or 0), rom_dir)} for c in res]
         self.consoles = sorted(consoles, key=lambda c: (c["_folder"] is None, c.get("Name", "").lower()))
-        mine = sorted((c for c in self.consoles if c["_folder"]), key=lambda c: -c["_local"])
-        self.shelves = [Shelf("New on RetroAchievements"), Shelf("Consoles", self.consoles),
-                        *(Shelf(c.get("Name", ""), console=c) for c in mine)]
+        rank = {n: i for i, n in enumerate(POPULAR)}
+        best = sorted((c for c in self.consoles if c["_folder"]),
+                      key=lambda c: (rank.get(int(c.get("ID") or 0), len(rank)), -c["_local"]))
+        self.shelves = [Shelf("New on RetroAchievements"), Shelf("Consoles", best[:FRONT]),
+                        *(Shelf(c.get("Name", ""), console=c) for c in best)]
         if self.search_first and self.app.top is self:
             self.search_first = False
             self.open_search()
@@ -148,7 +160,7 @@ class Store(Screen):
 
     # ---- what's selected
     def _count(self, shelf):
-        return len(shelf.games or []) + bool(shelf.console)         # the last tile: see all
+        return len(shelf.games or []) + bool(shelf.more)
 
     def _sel(self, shelf):
         return max(0, min(self.at.get(shelf.title, 0), self._count(shelf) - 1))
@@ -157,7 +169,7 @@ class Store(Screen):
         """The Game, the console dict, None ("see all") or "" (nothing there) under the highlight."""
         shelf = self.shelves[self.row]
         i, games = self._sel(shelf), shelf.games or []
-        return games[i] if i < len(games) else None if shelf.console else ""
+        return games[i] if i < len(games) else None if shelf.more else ""
 
     def open_search(self, value=""):
         def done(q):
@@ -183,6 +195,8 @@ class Store(Screen):
             it, shelf = self._chosen(), self.shelves[self.row]
             if isinstance(it, Game):
                 self.app.push(GamePage(self.app, it))
+            elif it is None and not shelf.console:
+                self.app.push(ConsoleList(self.app, self.consoles))
             elif isinstance(it, dict) or it is None:
                 self.app.push(GameList(self.app, it or shelf.console))
 
@@ -226,7 +240,12 @@ class Store(Screen):
             words = ", ".join(about(game.system.name, info, {}))
             gfx.blit_text(s, words, (LEFT, self.TOP - 56), 18, gfx.TEXT_DIM, anchor="midleft")
             s.set_clip(None)
-        s.set_clip((0, self.TOP - 34, gfx.W, gfx.H - self.TOP + 34))
+        elif fade and self.shelves[self.row].title == "Consoles":
+            n = it["_local"] if it else len(self.consoles)
+            big_words(s, it["Name"] if it else "All consoles", self.TOP - 82)
+            gfx.blit_text(s, (f"{n} in your library" if n else "") if it else f"{n} of them, by name",
+                          (LEFT, self.TOP - 56), 18, gfx.TEXT_DIM, anchor="midleft")
+        s.set_clip((0, self.TOP - 28, gfx.W, gfx.H - self.TOP + 28))
         for i in range(max(0, int(self.cam) - 1), min(len(self.shelves), int(self.cam) + 4)):
             self._draw_shelf(s, i, round(self.TOP + (i - self.cam) * self.STEP))
         s.set_clip(None)
@@ -251,7 +270,7 @@ class Store(Screen):
                                fetch=abs(self.row - self.cam) < 0.05 and self.rest > SETTLE)
                 name = it.display_title
             else:
-                name = self._draw_console(s, r, it)
+                name = self._draw_console(s, r, it) or shelf.more
             if on:
                 focus(r, 16)
             gfx.blit_text(s, name, (r.centerx, r.bottom + 10), 15, gfx.TEXT if on else gfx.TEXT_DIM, on,
@@ -262,7 +281,7 @@ class Store(Screen):
         gfx.card(s, r, radius=16)
         if c is None:
             icons.draw(s, icons.library, r.center, 44, gfx.TEXT)
-            return "See all"
+            return ""
         im = url_image(self.app, c.get("IconURL", ""), 72, radius=8)
         if im:
             s.blit(im, im.get_rect(center=r.center))
@@ -277,6 +296,38 @@ class Store(Screen):
 
     def hints(self):
         return [("a", "Open"), *([("y", "Search")] if self.consoles else []), ("b", "Back")]
+
+
+class ConsoleList(Screen):
+    """Every console, by name."""
+    quick_menu = True
+
+    def __init__(self, app, consoles):
+        super().__init__(app)
+        self.consoles = consoles
+        self.sel = self.scroll = 0
+
+    def on_action(self, a):
+        if a == "b":
+            self.app.pop()
+        elif a in ("up", "down", "lb", "rb"):
+            self.sel = move(self.sel, a, len(self.consoles), 8)
+        elif a == "a" and self.consoles:
+            self.app.push(GameList(self.app, self.consoles[self.sel]))
+
+    def draw(self, s):
+        header(self.app, s, "All consoles")
+        for i, r in list_rows(self, s, len(self.consoles), 112, 62):
+            c = self.consoles[i]
+            draw_icon_slot(s, (r.x + 16, r.y + 8, 36, 36), url_image(self.app, c.get("IconURL", ""), 36, radius=4), 6)
+            here = c["_local"]
+            words = f"{here} in your library" if here else "" if c["_folder"] else "Can't be downloaded here"
+            w = gfx.blit_text(s, words, (r.right - 20, r.centery), 15, gfx.TEXT_DIM, anchor="midright").w
+            gfx.blit_text(s, c.get("Name", ""), (r.x + 70, r.centery), 19, gfx.TEXT if c["_folder"] else gfx.TEXT_DIM,
+                          True, anchor="midleft", max_w=r.w - 110 - w)
+
+    def hints(self):
+        return [("a", "Open"), ("lb", ""), ("rb", "Page"), ("b", "Back")]
 
 
 # ---------------------------------------------------------------- one game

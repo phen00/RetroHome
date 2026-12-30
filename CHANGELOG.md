@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1 — 2026-12-30
+- **Library button** next to Home at the top, for all your games
+- In the library, your consoles are now a list on the left with how many games each has, so it stays easy to
+  browse with a lot of consoles
+- The RA Library shows the most popular consoles first. **All consoles** at the end of that row opens the full list
+
 ## 1.4.0 — 2026-12-30
 **RA Library**
 - Browse it like a store: shelves with new sets, every console, and the biggest sets for each console

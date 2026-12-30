@@ -221,6 +221,12 @@ start from RetroHome, because RetroHome itself watches for them:
   already, RetroHome leaves it to them; *Emulators → (the emulator) → Use RetroHome's buttons* changes that.
 * Loading states is off in RetroAchievements' hardcore mode. That's their rule, in every emulator.
 
+**Achievement pop-ups.** RetroHome shows each achievement over the game itself. With RetroArch that's instant,
+and RetroArch's own message is off while RetroHome runs it (once you're signed in there). Other emulators show
+their own message straight away and RetroHome's follows within about 20 seconds, because it has to ask
+RetroAchievements. In Gaming Mode, Steam's performance overlay uses the same spot in the system, so only one of
+the two may show. Switch them off in *Settings → Account → Achievement pop-ups*.
+
 **Buttons.** RetroArch and PPSSPP recognise controllers by themselves. RetroHome gives Dolphin, PCSX2 and
 DuckStation a layout when it installs them. For ones that were set up before, choose *Use RetroHome's
 buttons*; it copies their settings first and *Undo RetroHome's buttons* puts them back. The other emulators

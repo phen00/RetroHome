@@ -11,6 +11,11 @@
 - Press both sticks to pause any game: resume, save, load, fast-forward, achievements or quit
 - The same button combos in every emulator, and you can change them in Settings
 
+**Achievement pop-ups**
+- Earning one shows its badge, its name and how many percent of players have it, then what it was for, with a
+  chime. Rare ones (under 10%) get a gold ring and a chime of their own
+- *Settings → Account → Try the pop-up* shows you one
+
 **Buttons**
 - One controller layout for Dolphin, PCSX2 and DuckStation, with an undo
 - Choose whether A in Nintendo games is where Nintendo has it, or the button that says A

@@ -179,6 +179,22 @@ def clean_home(monkeypatch, tmp_path):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def popups(monkeypatch):
+    """What the achievement pop-up would have shown."""
+    from retrohome import unlocks
+    shown = []
+
+    class Fake:
+        def show(self, item):
+            shown.append(item)
+
+        def close(self):
+            shown.append("closed")
+    monkeypatch.setattr(unlocks, "PopUp", Fake)
+    return shown
+
+
 @pytest.fixture
 def roms(tmp_path):
     """A small EmuDeck-style ROM folder."""

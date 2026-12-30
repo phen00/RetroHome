@@ -35,6 +35,7 @@ from ..library import Library, RAState  # noqa: E402
 from ..newsets import NewSets  # noqa: E402
 from ..padstyle import combo_label  # noqa: E402
 from ..tasks import Tasks  # noqa: E402
+from ..unlocks import Unlocks  # noqa: E402
 from . import gfx, widgets  # noqa: E402
 from .input import Input  # noqa: E402
 from .screen import Dialog, Screen  # noqa: E402
@@ -69,6 +70,7 @@ class Playing(Screen):
         self.started = time.monotonic()     # stands still while the Deck sleeps, so sleep isn't play time
         self.emulator = ingame.Session(proc, label, app.emus, tag)
         self.combos = ingame.Combos(ingame.clean_combos(app.config["combos"]))
+        self.unlocks = None                 # watches for achievements, when they have pop-ups
         self.paused_at = None               # when the in-game menu opened: that isn't play time either
 
     @property
@@ -79,6 +81,12 @@ class Playing(Screen):
         """Has the emulator closed?"""
         if self.proc.poll() is not None:
             self.app.game_finished(self.game, self.seconds, self.proc.returncode)
+
+    def watch_unlocks(self):
+        try:
+            self.unlocks = Unlocks(self.app, self.game, self.emulator.emu)
+        except OSError:
+            traceback.print_exc()           # no pop-ups then; the game is what matters
 
     def on_combo(self, action):
         app = self.app
@@ -483,7 +491,8 @@ class App:
             return
         tag = f"{os.getpid()}-{time.time_ns()}"
         try:
-            extra = ingame.retroarch_extra(self.emus, self.setup.bios_dir)
+            popups = bool(self.config["achievement_popups"] and self.ra.enabled and game.ra_game_id)
+            extra = ingame.retroarch_extra(self.emus, self.setup.bios_dir, popups)
             proc, label, cmd = self.emus.launch(game, disc_path, extra, {ingame.GAME_TAG: tag})
         except LaunchError as e:
             if not offer_install(self, game, disc_path):
@@ -492,6 +501,8 @@ class App:
         print("Launching:", " ".join(cmd), flush=True)
         self.session = snapshot(self, game)
         self.playing = Playing(self, game, proc, label, tag)
+        if popups:
+            self.playing.watch_unlocks()
         self.input.enabled = False
         self.push(self.playing)
         self.sounds.close()             # leave the sound card to the emulator
@@ -500,6 +511,8 @@ class App:
         session, self.session = self.session, None
         emulator = self.playing.emulator
         emulator.thaw()
+        if self.playing.unlocks:
+            self.playing.unlocks.close()
         while self.playing in self.stack:       # with whatever of the in-game menu is still open
             self.pop()
         self.playing = None
@@ -606,6 +619,8 @@ class App:
         self._watch_friends()
         self._watch_updates()
         self._show_news()
+        if self.playing and self.playing.unlocks:
+            self._guard(self.playing.unlocks.tick)
         if self.playing:
             self._guard(self.playing.check)
         if self.top:

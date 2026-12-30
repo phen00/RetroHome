@@ -100,6 +100,12 @@ def test_every_moment_can_be_drawn(percent, words):
     assert empty[0] and empty[-1] and not any(empty[2:-2])
 
 
+def test_every_sound_is_there():
+    for name in filter(None, popup.SOUNDS):
+        for rare in ("", "-rare"):
+            assert (Path(ROOT) / "assets" / "sounds" / f"{name}{rare}.ogg").read_bytes()[:4] == b"OggS"
+
+
 @pytest.mark.skipif(not (sys.platform == "win32" or os.environ.get("DISPLAY")), reason="needs a screen")
 def test_the_real_window(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "SDL_VIDEODRIVER"}

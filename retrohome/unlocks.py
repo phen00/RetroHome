@@ -115,7 +115,7 @@ class Unlocks:
         self.shown.add(ach_id)
         prog = self.app.ra.progress.get(self.game.ra_game_id) or {}
         item = {"title": ach.get("Title") or "", "description": ach.get("Description") or "",
-                "percent": percent_of(prog, ach), "badge": ""}
+                "percent": percent_of(prog, ach), "badge": "", "sound": self.app.config["popup_sound"]}
         popup, name = self.popup, str(ach.get("BadgeName") or "")
 
         def send():

@@ -83,8 +83,9 @@ class Combos:
 
 
 # ---------------------------------------------------------------- RetroArch
-def retroarch_extra(emus, bios_dir: Path) -> list:
-    """Arguments that let RetroHome talk to RetroArch, without editing the player's retroarch.cfg."""
+def retroarch_extra(emus, bios_dir: Path, popups=False) -> list:
+    """Arguments that let RetroHome talk to RetroArch, without editing the player's retroarch.cfg.
+    popups: RetroHome shows earned achievements itself, so RetroArch says so in its log and not on screen."""
     folder = settings_dir("retroarch", emus)
     have = read_ini(folder / "retroarch.cfg").get("", {}) if folder else {}
 
@@ -102,9 +103,12 @@ def retroarch_extra(emus, bios_dir: Path) -> list:
         # RetroArch has these on the controller already (EmuDeck does that): each press would count twice.
         # Off for this game only: it must not write that into its settings when it closes.
         extra.update(dict.fromkeys(own, "nul"), **dict.fromkeys(pads, "0"), config_save_on_exit="false")
+    if popups and value("cheevos_username"):
+        extra.update(cheevos_visibility_unlock="false", cheevos_unlock_sound_enable="false",
+                     config_save_on_exit="false")
     path = cache_dir() / "retroarch-extra.cfg"
     path.write_text("".join(f'{k} = "{v}"\n' for k, v in extra.items()), encoding="utf-8")
-    return [f"--appendconfig={path}"]
+    return [f"--appendconfig={path}", *(["--verbose"] if popups else [])]
 
 
 def tell_retroarch(command: str):

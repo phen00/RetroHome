@@ -78,6 +78,9 @@ class Settings(Screen):
         if online_server():
             rows.append(Row("RetroHome account", online, self._online))
         return [*rows, Row("Refresh achievements", "Download your profile and progress again", self._refresh_ra),
+                Row("Achievement pop-ups", "RetroHome's own, over the game, with a chime",
+                    partial(self._toggle, "achievement_popups"), cfg["achievement_popups"]),
+                Row("Try the pop-up", "A made-up achievement, to see and hear it", self._try_popup),
                 Row("Friend notifications", "When someone you follow starts playing",
                     partial(self._toggle, "friend_alerts"), cfg["friend_alerts"])]
 
@@ -305,6 +308,17 @@ class Settings(Screen):
             art.refresh(g)
         self.app.toast(f"Looking for pictures for {len(missing)} game{'s' if len(missing) != 1 else ''}"
                        if missing else "Every game you've looked at has its pictures")
+
+    def _try_popup(self):
+        from ...unlocks import PopUp
+        try:
+            popup = PopUp()
+        except OSError as e:
+            self.app.toast(f"It didn't start: {e}")
+            return
+        popup.show({"title": "Quick Thinking", "percent": 4.2,
+                    "description": "Try the pop-up before earning a real one"})
+        popup.close()
 
     def _nintendo(self):
         self._toggle("nintendo_letters")

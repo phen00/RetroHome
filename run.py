@@ -58,6 +58,10 @@ def main():
         from retrohome.browser import main as browser_main
         browser_main()
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "--popup":      # so do the achievement pop-ups
+        from retrohome.popup import main as popup_main
+        popup_main()
+        return
     try:
         import pygame  # noqa: F401
     except ImportError:

@@ -116,7 +116,40 @@ def tell_retroarch(command: str):
         s.sendto(command.encode(), ("127.0.0.1", RETROARCH_PORT))
 
 
+# ---------------------------------------------------------------- windows that come and go
+class _XError(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resource", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong), ("code", ctypes.c_ubyte), ("request", ctypes.c_ubyte),
+                ("minor", ctypes.c_ubyte)]
+
+
+@ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XError))
+def _note_x_error(_, error):
+    e = error.contents
+    print(f"X error {e.code} on request {e.request}.{e.minor}, window {e.resource:#x}", flush=True)
+    return 0
+
+
+def survive_x_errors():
+    """Using a window that has just gone is an X error, and Xlib's own answer to one is to end the program.
+    With emulators opening and closing windows that must not be the end of RetroHome. Covers SDL, too."""
+    if IS_LINUX:
+        with contextlib.suppress(OSError, AttributeError):
+            set_handler = ctypes.CDLL("libX11.so.6").XSetErrorHandler
+            set_handler.restype, set_handler.argtypes = ctypes.c_void_p, (ctypes.c_void_p,)
+            set_handler(ctypes.cast(_note_x_error, ctypes.c_void_p))
+
+
 # ---------------------------------------------------------------- pressing keys
+class _Attributes(ctypes.Structure):
+    """Xlib's XWindowAttributes, as far as we need it."""
+    _fields_ = [*((n, ctypes.c_int) for n in ("x", "y", "width", "height", "border", "depth")),
+                ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+                *((n, ctypes.c_int) for n in ("c_class", "bit_gravity", "win_gravity", "backing_store")),
+                ("planes", ctypes.c_ulong), ("pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+                ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int)]
+
+
 class _XKeys:
     """Key presses through X11's XTEST, which is what every emulator window sits on in Gaming Mode."""
     NAMES = {"Ctrl": "Control_L", "Shift": "Shift_L", "Alt": "Alt_L"}
@@ -133,6 +166,8 @@ class _XKeys:
         self.display = self.x.XOpenDisplay(None)
         if not self.display:
             raise OSError("no X display")
+        self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.root = self.x.XDefaultRootWindow(ctypes.c_void_p(self.display))
 
     def key(self, name, down):
         name = self.NAMES.get(name, name if len(name) > 1 else name.lower())
@@ -156,10 +191,17 @@ class _XKeys:
             set_handler(old)
 
     def window(self):
-        """The window that has the focus, or 0."""
+        """The window that has the focus, or 0. When a window closes, the desktop behind it can get the focus:
+        that isn't one."""
         win, revert = ctypes.c_ulong(), ctypes.c_int()
         self.x.XGetInputFocus(ctypes.c_void_p(self.display), ctypes.byref(win), ctypes.byref(revert))
-        return win.value if win.value > 1 else 0
+        return win.value if win.value > 1 and win.value != self.root else 0
+
+    def visible(self, win) -> bool:
+        """Is this window still there and shown?"""
+        with self.careful() as (x, d):
+            about = (_Attributes * 2)()                 # twice: there are a few more fields after ours
+            return bool(x.XGetWindowAttributes(d, ctypes.c_ulong(win), about)) and about[0].map_state != 0
 
     def focus(self, win):
         with self.careful() as (x, d):
@@ -350,6 +392,17 @@ class Session:
             self._guard.kill()
             self._guard.wait()
             self._guard = None
+
+    def window_gone(self) -> bool:
+        """The emulator's window has closed, though the program may still be busy (EmuDeck uploads saves then)."""
+        k = keys()
+        if not self.window or not isinstance(k, _XKeys) or k.visible(self.window):
+            return False
+        other = k.window()              # it may have made itself another one, e.g. to go full screen
+        if other and k.visible(other):
+            self.window = other
+            return False
+        return True
 
     def refocus(self):
         """Give the emulator's window the focus back, where nothing else does."""

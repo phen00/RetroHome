@@ -24,6 +24,8 @@ LETTER_KEYMAP = {  # only active when not typing into a text field
 # Raw joystick fallback (Xbox / XInput / Steam virtual pad order)
 JOY_BUTTONS = {0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 6: "select", 7: "start"}
 
+JOY_COMBO_BUTTONS = {**JOY_BUTTONS, 8: "guide", 9: "ls", 10: "rs"}
+
 PAD_BUTTONS = {
     pygame.CONTROLLER_BUTTON_A: "a", pygame.CONTROLLER_BUTTON_B: "b",
     pygame.CONTROLLER_BUTTON_X: "x", pygame.CONTROLLER_BUTTON_Y: "y",
@@ -192,8 +194,7 @@ class Input:
                 self._axis(src, event.value, UP, DOWN, out)
         return out
 
-    @staticmethod
-    def pressed(event):
+    def pressed(self, event):
         """(button, down) for any controller button or trigger, or None. For combos, which also use buttons
         that do nothing in RetroHome's own menus."""
         if event.type in (pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP):
@@ -202,6 +203,9 @@ class Input:
         if event.type == pygame.CONTROLLERAXISMOTION and event.axis in TRIGGERS:
             v = event.value / 32767.0 if abs(event.value) > 1.5 else event.value
             return TRIGGERS[event.axis], v > 0.5
+        if event.type in (pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP) and event.instance_id in self.joysticks:
+            b = JOY_COMBO_BUTTONS.get(event.button)     # a pad SDL has no layout for
+            return (b, event.type == pygame.JOYBUTTONDOWN) if b else None
         return None
 
     def _axis(self, src, v, neg, pos, out):

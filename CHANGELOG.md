@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.3 — 2026-12-30
+**Steam Deck Game Mode**
+- Fixed RetroHome crashing to the Steam library when a game starts
+- Fixed the in-game menu (left stick + right stick) not opening
+- RetroHome no longer covers the game that is starting when the screen size changes
+- The Steam library no longer shows for a moment when you close a game after using the in-game menu
+- RetroHome now writes a log you can send if something goes wrong
+
 ## 1.4.2 — 2026-12-30
 - The top of the home screen is just Home, Library, Get games and Favourites. Your consoles are in the Library
 - Home shows the games you played or added most recently, newest first, with your library at the end of the row

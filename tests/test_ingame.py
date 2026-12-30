@@ -198,6 +198,106 @@ def test_the_in_game_menu(make_app, roms, tmp_path):
         playing.proc.kill()
 
 
+def test_there_is_always_something_on_screen(make_app, roms, monkeypatch):
+    """In Game Mode, no window at all means the Steam library shows. RetroHome hides while you play on after
+    using the menu, so it has to be back before the emulator's program has ended."""
+    from retrohome.ui import app as app_mod
+    d = make_app(roms)
+    app = d.app
+    monkeypatch.setattr(app_mod, "in_gaming_mode", lambda: True)
+    drawn = []
+
+    def render(dt):
+        drawn.append(app.t)
+        app._leaving = None
+    monkeypatch.setattr(app, "render", render)
+    monkeypatch.setattr(ingame, "picture", lambda: None)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    monkeypatch.setattr(app.emus, "launch", lambda *a, **k: (proc, "PCSX2", ["x"]))
+    monkeypatch.setattr(ingame.Session, "freeze", lambda self: None)
+    gone = []
+    monkeypatch.setattr(ingame.Session, "window_gone", lambda self: bool(gone))
+    monkeypatch.setattr(ingame.Session, "_quit", lambda self: None)
+    try:
+        app.launch(next(g for g in app.library.all if not g.discs))
+
+        def frames(secs):
+            for _ in range(round(secs * 20)):
+                app.frame(0.05)
+        frames(1)
+        assert drawn
+        frames(4)
+        drawn.clear()
+        frames(3)
+        assert not drawn                                    # nobody sees it, and it could hold up the combos
+        app.playing.on_combo("menu")
+        frames(1)
+        assert drawn and d.screen == "Overlay"
+        app.top.resume()
+        frames(2)
+        assert app._hidden
+        gone.append(1)                                      # its window closes, its script goes on
+        drawn.clear()
+        frames(1)
+        assert not app._hidden and drawn and app.playing
+        gone.clear()
+        app.playing.on_combo("menu")
+        app.playing.close_menu("quit")
+        drawn.clear()
+        frames(1)
+        assert not app._hidden and drawn and app.playing.emulator.quitting
+        app.playing.on_combo("menu")
+        assert d.screen == "Playing"                        # too late for the menu
+    finally:
+        proc.kill()
+        proc.wait()
+    d.settle(until=lambda: app.playing is None)
+
+
+XCHECK = """
+import ctypes, os, subprocess, sys, time
+from retrohome import ingame
+ingame.survive_x_errors()
+k = ingame._XKeys()
+x, d = k.x, ctypes.c_void_p(k.display)
+x.XMapWindow(d, ctypes.c_ulong(0x3fffff)); x.XSync(d, 0)
+print("still here")
+x.XCreateSimpleWindow.restype = ctypes.c_ulong
+win = x.XCreateSimpleWindow(d, ctypes.c_ulong(k.root), 0, 0, 300, 200, 0, 0, 0)
+shown = [k.visible(win)]
+x.XMapWindow(d, ctypes.c_ulong(win)); x.XSync(d, 0)
+shown.append(k.visible(win))
+k.focus(win); assert k.window() == win
+class P:
+    pid = 1
+s = ingame.Session(P, "", None)
+s.window = win
+shown.append(s.window_gone())
+x.XDestroyWindow(d, ctypes.c_ulong(win)); x.XSync(d, 0)
+shown += [k.visible(win), s.window_gone()]
+print(shown)
+"""
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") and os.environ.get("DISPLAY")), reason="needs X")
+def test_windows_that_come_and_go():
+    out = subprocess.run([sys.executable, "-c", XCHECK], capture_output=True, text=True, timeout=30,
+                         cwd=os.path.dirname(os.path.dirname(__file__)))
+    if "no X display" in out.stderr or "cannot open shared object" in out.stderr:
+        pytest.skip("no X here")
+    assert "X error 3" in out.stdout and "still here" in out.stdout, out.stderr
+    assert "[False, True, False, False, True]" in out.stdout
+
+
+def test_combos_on_a_pad_without_a_layout(make_app, roms):
+    app = make_app(roms).app
+    app.input.joysticks[7] = object()
+    press = [app.input.pressed(pygame.event.Event(pygame.JOYBUTTONDOWN, button=b, instance_id=i))
+             for b, i in ((9, 7), (10, 7), (15, 7), (9, 8))]
+    app.input.joysticks.pop(7)
+    assert press == [("ls", True), ("rs", True), None, None]
+
+
 @linux
 def test_the_emulator_dying_closes_the_menu_too(make_app, roms):
     d = make_app(roms)

@@ -21,6 +21,7 @@ import pygame  # noqa: E402
 
 from .. import (  # noqa: E402
     APP_NAME,
+    __version__,
     ingame,
     updater,
 )
@@ -72,6 +73,7 @@ class Playing(Screen):
         self.emulator = ingame.Session(proc, label, app.emus, tag)
         self.combos = ingame.Combos(ingame.clean_combos(app.config["combos"]))
         self.unlocks = None                 # watches for achievements, when they have pop-ups
+        self.next_look = 0.0
         self.paused_at = None               # when the in-game menu opened: that isn't play time either
 
     @property
@@ -80,8 +82,14 @@ class Playing(Screen):
 
     def check(self):
         """Has the emulator closed?"""
+        app = self.app
         if self.proc.poll() is not None:
-            self.app.game_finished(self.game, self.seconds, self.proc.returncode)
+            app.game_finished(self.game, self.seconds, self.proc.returncode)
+        elif app._hidden and app.t >= self.next_look:
+            # With no window left at all, Game Mode would show the Steam library
+            self.next_look = app.t + 0.25
+            if self.emulator.window_gone():
+                app.come_forward()
 
     def watch_unlocks(self):
         try:
@@ -91,6 +99,9 @@ class Playing(Screen):
 
     def on_combo(self, action):
         app = self.app
+        print("Combo:", action, flush=True)
+        if self.emulator.quitting:
+            return
         if isinstance(app.top, Overlay):
             if action == "menu":
                 app.top.resume()
@@ -119,6 +130,10 @@ class Playing(Screen):
         self.combos.reset()
         self.started += time.monotonic() - self.paused_at
         self.paused_at = None
+        if then == "quit":              # stay in front while it closes, so there's always something to see
+            app.show_until = app.t + 3
+            self.emulator.do("quit")
+            return
         app.step_back()
         self.emulator.thaw()
         self.emulator.refocus()
@@ -130,10 +145,13 @@ class Playing(Screen):
         gfx.dim(s, (0, 0, 0, 150))
         cx, cy = gfx.W // 2, gfx.H // 2
         mins = int(self.seconds) // 60
-        gfx.blit_text(s, "Now playing", (cx, cy - 70), 22, gfx.TEXT_DIM, anchor="center")
+        closing = self.emulator.quitting
+        gfx.blit_text(s, "Closing" if closing else "Now playing", (cx, cy - 70), 22, gfx.TEXT_DIM, anchor="center")
         gfx.blit_text(s, self.game.display_title, (cx, cy - 20), 44, gfx.TEXT, max_w=1100, anchor="center")
         gfx.blit_text(s, f"{self.game.system.name}  ·  {self.label}  ·  {mins} min", (cx, cy + 30), 20, gfx.TEXT_DIM,
                       anchor="center")
+        if closing:
+            return
         combo = combo_label(self.app.input.pad_family, self.combos.combos.get("menu", ()))
         gfx.blit_text(s, f"Press {combo} for the menu" if combo else "Close the emulator to return here",
                       (cx, cy + 90), 18, gfx.TEXT_FAINT, anchor="center")
@@ -147,6 +165,7 @@ class App:
 
     def __init__(self):
         pygame.display.init()       # not pygame.init(): that would also open the sound card
+        ingame.survive_x_errors()
         pygame.font.init()
         self.config = Config()
         pygame.display.set_caption(APP_NAME)
@@ -192,7 +211,9 @@ class App:
         self.playing = None             # the Playing screen while a game runs
         self.session = None             # report.snapshot() from when it started
         self._next_quiet_frame = 0.0    # while playing, the picture is redrawn once a second
+        self.show_until = 0.0           # Game Mode: draw the "Now playing" screen until then
         self._hidden = False            # the window is out of the emulator's way
+        self._bad_frames = 0            # in a row that couldn't be drawn
 
         self.online = None              # OnlineClient of the signed-in RetroHome account, if any
         self.online_status = ""
@@ -234,8 +255,21 @@ class App:
         if gfx.set_view(k, lw, lh):
             self.images.clear_scaled()
         self.canvas = gfx.Layer(self.display.subsurface(((rw - cw) // 2, (rh - ch) // 2, cw, ch)), k)
+        self._memory = self._window_memory()
         self._leaving = None
         self._offset = ((rw - cw) // 2, (rh - ch) // 2)     # canvas position in the window
+
+    def _window_memory(self):
+        """Which memory the window's picture is in, and its size."""
+        d = pygame.display.get_surface()
+        return (d._pixels_address, d.get_size()) if d else None
+
+    def _check_canvas(self):
+        """SDL gives the window new memory whenever it's resized, or hidden and shown, and frees the old.
+        The canvas is a view of that memory: drawing on an old one crashes RetroHome sooner or later. In
+        Game Mode this happens while a game runs, so look before every use."""
+        if self._memory != self._window_memory():
+            self._layout()
 
     def window_size(self):
         return tuple(self.display.get_size())
@@ -311,6 +345,7 @@ class App:
         except Exception:           # the menu still works with the controller, even from behind
             traceback.print_exc()
         self._hidden = False
+        self.show_until, self._next_quiet_frame = self.t + 3, 0.0
 
     def step_back(self):
         """Get out of the way, so the emulator's window is the one on screen again."""
@@ -329,6 +364,7 @@ class App:
     def _changing(self):
         """The screen is about to change: remember what's there now, to fade it out."""
         if self.config["animations"] and self.stack:
+            self._check_canvas()
             self._leaving = [self.canvas.real.copy(), FADE]
         widgets.FOCUS.forget()
         self.input.reset()
@@ -501,12 +537,13 @@ class App:
             if not offer_install(self, game, disc_path):
                 self.dialog("Can't start game", str(e))
             return
-        print("Launching:", " ".join(cmd), flush=True)
+        print("Launching:", " ".join(cmd), "| controllers:", self.input.names, flush=True)
         self.session = snapshot(self, game)
         self.playing = Playing(self, game, proc, label, tag)
         if popups:
             self.playing.watch_unlocks()
         self.input.enabled = False
+        self.show_until, self._next_quiet_frame = self.t + 3, 0.0
         self.push(self.playing)
         self.sounds.close()             # leave the sound card to the emulator
 
@@ -629,10 +666,20 @@ class App:
         if self.top:
             self._guard(self._update_top, dt)
         if self.playing and self.top is self.playing and not self._leaving:
-            if self.t < self._next_quiet_frame:
+            # Game Mode can keep a window waiting that nobody sees, and the button combos with it
+            behind = self._hidden or (in_gaming_mode() and self.t > self.show_until)
+            if behind or self.t < self._next_quiet_frame:
                 return
             self._next_quiet_frame = self.t + 1
-        self.render(dt)
+        try:
+            self.render(dt)
+            self._bad_frames = 0
+        except pygame.error:            # the window changed under our hands: have another look at it
+            self._bad_frames += 1
+            if self._bad_frames > 50:
+                raise
+            traceback.print_exc()
+            self._layout()
 
     @staticmethod
     def _guard(fn, *args):
@@ -653,12 +700,11 @@ class App:
         if e.type == pygame.QUIT:
             self.running = False
             return
-        if e.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED):
+        if e.type == pygame.WINDOWSIZECHANGED:
+            # Never by opening the window again: in Game Mode the newest window is on top, also of a game
+            self._check_canvas()
             if not self.config["fullscreen"]:
-                self._layout()
                 self.config.data["window_size"] = list(self.window_size())
-            elif (e.x, e.y) != self.window_size():
-                self._open_display(True)        # docked, undocked or a new resolution: use all of it
             return
         if e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
             self._touched(e)
@@ -782,6 +828,7 @@ class App:
             self.battery = state if state and state.battery_percent is not None else None
 
     def render(self, dt):
+        self._check_canvas()
         s = self.canvas
         first = next((i for i in range(len(self.stack) - 1, -1, -1) if self.stack[i].opaque), 0)
         self._light_room(dt)
@@ -810,6 +857,8 @@ class App:
 
 def main():
     app = App()
+    print(f"{APP_NAME} {__version__}, {pygame.display.get_driver()} {app.window_size()}"
+          f"{', Game Mode' if in_gaming_mode() else ''}", flush=True)
     app.start(splash=True)
     with contextlib.suppress(KeyboardInterrupt):
         app.loop()

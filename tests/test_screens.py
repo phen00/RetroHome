@@ -272,16 +272,56 @@ def test_sleeping_mid_game_is_not_play_time(make_app, roms, monkeypatch):
     assert d.app.config["history"]["snes/Chrono Trigger (USA).sfc"]["playtime"] < 60
 
 
-def test_docking_changes_the_screen_size(make_app, roms, monkeypatch):
+def test_the_window_changes_size(make_app, roms, monkeypatch):
+    """Docked, undocked, or Game Mode while a game runs. The window gets other memory then, and drawing on the
+    old one crashed RetroHome. Nor may it open a new window: in Game Mode that would cover the game."""
+    import pygame
+
+    from retrohome.ui import gfx
+    d = make_app(roms)
+    app = d.app
+    app.config.data["fullscreen"] = True
+    monkeypatch.setattr(app, "_open_display", lambda *a, **k: pytest.fail("opened a new window"))
+
+    def on_the_window():
+        window, view = pygame.display.get_surface(), app.canvas.real
+        assert view.get_abs_parent() is window or view.get_abs_parent()._pixels_address == window._pixels_address
+        assert view.get_size() == window.get_size() and app._memory == (window._pixels_address, window.get_size())
+    for size in ((1920, 1080), (1280, 800), (640, 400), (1280, 800)):
+        pygame.display.set_mode(size)                   # behind RetroHome's back
+        app.handle_event(pygame.event.Event(pygame.WINDOWSIZECHANGED, x=size[0], y=size[1]))
+        d.step()
+        on_the_window()
+        assert ((1422, 800) if size[0] == 1920 else (1280, 800)) == (gfx.W, gfx.H)
+    pygame.display.set_mode((1920, 1080))               # and with no word about it at all
+    d.press("right")
+    on_the_window()
+    pygame.display.set_mode((1280, 800))
+    d.app.push(app.top)                                 # the fade between screens looks at it, too
+    d.app.pop()
+    on_the_window()
+
+
+def test_a_frame_that_cannot_be_drawn(make_app, roms, monkeypatch):
+    """The window can change between looking at it and drawing on it."""
     import pygame
     d = make_app(roms)
-    d.app.config.data["fullscreen"] = True
-    opened = []
-    monkeypatch.setattr(d.app, "_open_display", lambda full, size=None: opened.append(full))
-    d.app.handle_event(pygame.event.Event(pygame.WINDOWSIZECHANGED, x=1280, y=800))
-    assert not opened
-    d.app.handle_event(pygame.event.Event(pygame.WINDOWSIZECHANGED, x=1920, y=1080))
-    assert opened == [True]
+    flip, left = pygame.display.flip, [3]
+
+    def bad_flip():
+        if left[0]:
+            left[0] -= 1
+            raise pygame.error("Window surface is invalid")
+        flip()
+    monkeypatch.setattr(pygame.display, "flip", bad_flip)
+    monkeypatch.setattr("traceback.print_exc", lambda: None)
+    for _ in range(6):
+        d.step()
+    assert not left[0] and d.app._bad_frames == 0
+    left[0] = 999
+    with pytest.raises(pygame.error):                   # but not for ever
+        for _ in range(60):
+            d.step()
 
 
 def test_sounds_stop_for_the_emulator(make_app, roms, monkeypatch):

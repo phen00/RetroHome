@@ -8,15 +8,32 @@ if not getattr(sys, "frozen", False):
 
 
 def _log_to_file():
-    """Windowed release builds have no console: keep a log next to the settings."""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
+    """Release builds have no console, or one nobody sees (Game Mode): keep a log next to the settings.
+
+    It has everything up to the end, also when the end is a crash outside Python. The one from the time
+    before is kept, because after a crash RetroHome is usually started again first."""
+    import faulthandler
+
     from retrohome.paths import config_dir
+    helper = len(sys.argv) > 1 and sys.argv[1].startswith("--")     # --popup, --browser, --self-test
+    no_console = sys.stdout is None or sys.stderr is None
+    if not no_console and (helper or not getattr(sys, "frozen", False) or sys.stdout.isatty()):
+        return
     path = config_dir() / "retrohome.log"
-    # one session per file is plenty, and it would grow for ever otherwise
-    log = open(path, "w", encoding="utf-8", buffering=1)        # noqa: SIM115 - open until we exit
-    sys.stdout = sys.stdout or log
-    sys.stderr = sys.stderr or log
+    if not helper:
+        try:
+            os.replace(path, path.with_name("retrohome-previous.log"))
+        except OSError:
+            pass                    # the first start
+    log = open(path, "a" if helper else "w", encoding="utf-8", buffering=1)     # noqa: SIM115 - until we exit
+    if no_console:
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+    else:
+        os.dup2(log.fileno(), 1)    # what libraries say on their way down goes there, too
+        os.dup2(log.fileno(), 2)
+        sys.stdout.reconfigure(line_buffering=True)
+    faulthandler.enable(log)
 
 
 def self_test():

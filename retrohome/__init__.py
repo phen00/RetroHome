@@ -1,3 +1,3 @@
 """RetroHome - a console-style home screen for emulated games."""
-__version__ = "1.4.2"
+__version__ = "1.4.3"
 APP_NAME = "RetroHome"

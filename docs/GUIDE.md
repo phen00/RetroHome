@@ -333,7 +333,9 @@ it tells you to download the update instead.)
 * Settings: `%APPDATA%\RetroHome\config.json` or `~/.config/retrohome/config.json`
   (your RA key is stored here in plain text), with the last good copy in `config.backup.json`.
 * Cache (art, RA game lists): `%LOCALAPPDATA%\RetroHome\cache` or `~/.cache/retrohome`.
-* Steam Deck log: `retrohome.log` next to `RetroHome.sh`.
+* Log: `retrohome.log` next to the settings file. `retrohome-previous.log` is from the time before, so after a
+  crash, that's the one to send (RetroHome has been started again since). `emulator.log`, in the cache folder, is
+  what the last emulator said.
 
 ## Fonts and icons
 

@@ -1,9 +1,7 @@
 """Bits shared by several screens."""
 import time
 
-import pygame
-
-from ...retroach import badge_url, media_url
+from ...retroach import badge_url
 from .. import gfx
 
 
@@ -40,27 +38,26 @@ def fmt_int(n):
         return "0"
 
 
+def fmt_hours(secs):
+    """'4h 10m', '25m', '<1m'"""
+    m = int(secs or 0) // 60
+    if m >= 60:
+        return f"{m // 60}h {m % 60:02d}m"
+    return f"{m}m" if m else "<1m" if secs else "0m"
+
+
 def tile_surface(app, game, size, radius=14):
     """Square game tile: art fitted over a blurred copy of itself, or a placeholder."""
+    def make(im):
+        base = gfx.blur(gfx.cover(im, size, size), 10)
+        gfx.dim(base, (0, 0, 0, 90))
+        fitted = gfx.fit(im, size - 12, size - 12)
+        base.blit(fitted, fitted.get_rect(center=(size // 2, size // 2)))
+        return gfx.round_corners(base, radius)
     art = app.artwork.get(game) if app.artwork else None
-    if art:
-        def make(im):
-            base = gfx.blur(gfx.cover(im, size, size), 10)
-            dark = gfx.layer((size, size))
-            dark.fill((0, 0, 0, 90))
-            base.blit(dark, (0, 0))
-            fitted = gfx.fit(im, size - 12, size - 12)
-            base.blit(fitted, fitted.get_rect(center=(size // 2, size // 2)))
-            return gfx.round_corners(base, radius)
-        s = app.images.derive(("tile", size, radius), art, make)
-        if s:
-            return s
-    key = ("ph", size, radius, game.id, game.display_title)
-    s = app.images.derived.get(key)
-    if s is None:
-        s = gfx.round_corners(gfx.placeholder(game, (size, size)), radius)
-        app.images.derived[key] = s
-    return s
+    tile = art and app.images.derive(("tile", size, radius), art, make)
+    return tile or app.images.once(("placeholder", size, radius, game.id, game.display_title),
+                                   lambda: gfx.round_corners(gfx.placeholder(game, (size, size)), radius))
 
 
 def url_image(app, url, size, circle=False, radius=8, grey=False):
@@ -82,12 +79,23 @@ def badge(app, badge_name, size, locked=False):
 
 
 def draw_icon_slot(s, rect, img, radius=8):
-    r = pygame.Rect(rect)
+    """A picture, or an empty box while it loads."""
     if img:
-        s.blit(img, r)
+        s.blit(img, rect)
     else:
-        gfx.rrect(s, (255, 255, 255, 22), r, radius)
+        gfx.rrect(s, (255, 255, 255, 22), rect, radius)
 
 
-__all__ = ["ago", "fmt_playtime", "fmt_int", "tile_surface", "url_image", "badge", "draw_icon_slot",
-           "media_url"]
+def online_dot(s, center, r=5, behind=(12, 18, 38)):
+    """The green 'playing now' dot on an avatar."""
+    gfx.disc(s, behind, center, r + 2.5)
+    gfx.disc(s, gfx.GREEN, center, r)
+
+
+def blurred_art(app, s, game):
+    """The game's box art, blurred, behind the whole screen."""
+    art = app.artwork.get(game, fetch=False) if app.artwork else None
+    bg = art and app.images.derive(("blurbg", gfx.W, gfx.H), art,
+                                   lambda im: gfx.blur(gfx.cover(im, gfx.W, gfx.H)))
+    if bg:
+        s.blit(bg, (0, 0))

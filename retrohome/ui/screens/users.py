@@ -3,19 +3,20 @@ import math
 
 import pygame
 
-from ...accounts import AccountError, OnlineClient, check_pin, hash_pin, online_server
+from ...accounts import EMAIL_RE, AccountError, OnlineClient, check_pin, hash_pin, online_server
 from ...retroach import MEDIA
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
+from ..widgets import row_box
 from .common import url_image
 from .keyboard import Keyboard
 from .menu import Menu
+from .setup import RASetup
 
 CARD_W, CARD_H, GAP = 200, 270, 28
 
 
 def avatar(app, s, prof, center, size):
-    cx, cy = center
     img = None
     if prof.get("ra_user"):
         img = url_image(app, f"{MEDIA}/UserPic/{prof['ra_user']}.png", size, circle=True)
@@ -23,16 +24,30 @@ def avatar(app, s, prof, center, size):
         s.blit(img, img.get_rect(center=center))
         return
     col = tuple(prof.get("color") or (0, 112, 209))
-    gfx.draw.circle(s, col, center, size // 2)
+    gfx.disc(s, col, center, size / 2)
     initial = (prof.get("name") or "?")[:1].upper()
-    gfx.blit_text(s, initial, (cx, cy + 2), int(size * 0.5), gfx.TEXT, True, anchor="center")
+    gfx.blit_text(s, initial, center, int(size * 0.5), gfx.TEXT, True, anchor="center")
+
+
+def _plus(big, size):
+    c = size / 2
+    gfx.draw.circle(big, (90, 100, 130), (c, c), c, 3)
+    gfx.draw.rect(big, gfx.TEXT, (c - 24, c - 2, 48, 5), border_radius=2)
+    gfx.draw.rect(big, gfx.TEXT, (c - 2, c - 24, 5, 48), border_radius=2)
+
+
+def _globe(big, size):
+    c = size / 2
+    gfx.draw.circle(big, gfx.ACCENT, (c, c), c)
+    gfx.draw.circle(big, gfx.TEXT, (c, c), 34, 2)
+    gfx.draw.ellipse(big, gfx.TEXT, (c - 15, c - 34, 30, 68), 2)
+    gfx.draw.line(big, gfx.TEXT, (c - 34, c), (c + 34, c), 2)
 
 
 def after_sign_in(app, pid, new_user=False):
     """Shared tail of every sign-in: activate; new users are offered RetroAchievements linking."""
     app.activate_profile(pid)
     if new_user and not app.config.ra_enabled and app.config["rom_dir"]:
-        from .setup import RASetup
         app.push(RASetup(app, first_run=True))
 
 
@@ -50,7 +65,6 @@ class UserSelect(Screen):
     def _entries(self):
         out = [("user", pid) for pid in self.app.config.profiles]
         out.append(("add", None))
-        from ...accounts import online_server
         if online_server():
             out.append(("online", None))
         return out
@@ -135,10 +149,7 @@ class UserSelect(Screen):
             r = pygame.Rect(int(x), y, CARD_W, CARD_H)
             if r.right < 0 or r.x > gfx.W:
                 continue
-            sel = i == self.sel
-            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 22)
-            if sel:
-                gfx.glow_border(s, r, 22, self.app.t)
+            row_box(s, r, i == self.sel, self.app.t, 22)
             c = (r.centerx, r.y + 95)
             if kind == "user":
                 prof = self.app.config.profiles[pid]
@@ -155,18 +166,13 @@ class UserSelect(Screen):
                     tags.append("RA")
                 gfx.blit_text(s, " · ".join(tags), (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
                 if lv:
-                    gfx.level_badge(s, (r.right - 34, r.y + 34), lv, 40, self.app.t)
+                    gfx.level_badge(s, (r.right - 34, r.y + 34), lv, 40)
             elif kind == "add":
-                gfx.draw.circle(s, (90, 100, 130), c, 60, 3)
-                gfx.draw.line(s, gfx.TEXT, (c[0] - 24, c[1]), (c[0] + 24, c[1]), 5)
-                gfx.draw.line(s, gfx.TEXT, (c[0], c[1] - 24), (c[0], c[1] + 24), 5)
+                gfx.sprite(s, "add-user", c, 120, _plus)
                 gfx.blit_text(s, "Add user", (r.centerx, r.y + 178), 22, gfx.TEXT, True, anchor="midtop")
                 gfx.blit_text(s, "Play offline", (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
             else:
-                gfx.draw.circle(s, gfx.ACCENT, c, 60)
-                gfx.draw.circle(s, gfx.TEXT, c, 34, 2)
-                gfx.draw.ellipse(s, gfx.TEXT, (c[0] - 15, c[1] - 34, 30, 68), 2)
-                gfx.draw.line(s, gfx.TEXT, (c[0] - 34, c[1]), (c[0] + 34, c[1]), 2)
+                gfx.sprite(s, "online", c, 120, _globe)
                 gfx.blit_text(s, "Sign in with email", (r.centerx, r.y + 178), 22, gfx.TEXT, True, anchor="midtop")
                 gfx.blit_text(s, "RetroHome account", (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
         bob = 4 * math.sin(self.app.t * 2)
@@ -260,7 +266,7 @@ class ManageUser(Menu):
             if active:
                 self.app.online = None
                 self.app.ra.reconfigure()
-                self.app.stack = [UserSelect(self.app, first_run=not self.app.config.profiles)]
+                self.app.show(UserSelect(self.app, first_run=not self.app.config.profiles))
         self.app.dialog(f"Delete {self.prof.get('name')}?", "This can't be undone.",
                         [("Delete", really), ("Cancel", None)])
 
@@ -271,7 +277,8 @@ class OnlineSignIn(Menu):
     def __init__(self, app, prompt=False, attach=None):
         self.prompt = prompt          # shown by itself after choosing a user: offers "Not now"
         self.attach = attach          # local profile to link the account to (None: find or create one)
-        self.email = ""
+        # an account that was signed in here before: only the password is missing
+        self.email = ((app.config.profiles.get(attach) or {}).get("remote") or {}).get("email", "")
         self.password = ""
         self.status = ""
         self.busy = False
@@ -308,7 +315,6 @@ class OnlineSignIn(Menu):
         self.app.push(Keyboard(self.app, title, getattr(self, field), done, secret=secret))
 
     def _go(self, create):
-        from ...accounts import EMAIL_RE, online_server
         if self.busy:
             return
         server = online_server()
@@ -339,7 +345,8 @@ class OnlineSignIn(Menu):
             u = res.get("user") or {}
             pid = next((k for k, p in cfg.profiles.items()
                         if str((p.get("remote") or {}).get("email", "")).lower() == email), None)
-            if pid is None and self.attach in cfg.profiles and not (cfg.profiles[self.attach].get("remote") or {}).get("token"):
+            attached = (cfg.profiles.get(self.attach) or {}).get("remote") or {}
+            if pid is None and self.attach in cfg.profiles and not attached.get("token"):
                 pid = self.attach
             is_new = pid is None
             if is_new:

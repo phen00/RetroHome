@@ -13,6 +13,7 @@
 Settings, users and caches live outside the install folder (%APPDATA%, ~/.config), so they
 are never touched by an update.
 """
+import hashlib
 import json
 import os
 import re
@@ -68,7 +69,7 @@ def asset_matches(name: str) -> bool:
 
 
 def check(timeout=15):
-    """-> None if up to date, else dict(version, notes, url, size, name, page)."""
+    """-> None if up to date, else dict(version, notes, url, size, name, page, digest)."""
     try:
         data = json.loads(net.get(API, timeout=timeout).decode("utf-8", "replace"))
     except (OSError, ValueError) as e:
@@ -81,9 +82,9 @@ def check(timeout=15):
     asset = next((a for a in data.get("assets") or [] if asset_matches(a.get("name", ""))), None)
     if asset is None:
         return None     # builds are still being attached (a few minutes after publishing) - try later
-    return dict(version=tag.lstrip("vV"), notes=(data.get("body") or "").strip(), page=data.get("html_url") or
-                RELEASES_PAGE, url=asset and asset.get("browser_download_url"), size=asset and asset.get("size"),
-                name=asset and asset.get("name"))
+    return {"version": tag.lstrip("vV"), "notes": (data.get("body") or "").strip(),
+            "page": data.get("html_url") or RELEASES_PAGE, "url": asset.get("browser_download_url"),
+            "size": asset.get("size"), "name": asset.get("name"), "digest": asset.get("digest") or ""}
 
 
 def download(info, progress=None, cancel=None) -> Path:
@@ -96,9 +97,9 @@ def download(info, progress=None, cancel=None) -> Path:
     archive = work / info["name"]
     req = urllib.request.Request(info["url"], headers={"User-Agent": net.UA, "Accept": "application/octet-stream"})
     try:
-        with urllib.request.urlopen(req, timeout=60, context=net._ctx) as r, open(archive, "wb") as f:
+        with urllib.request.urlopen(req, timeout=60, context=net.SSL_CONTEXT) as r, open(archive, "wb") as f:
             total = int(r.headers.get("Content-Length") or info.get("size") or 0)
-            got = 0
+            got, checksum = 0, hashlib.sha256()
             while True:
                 if cancel and cancel():
                     raise UpdateError("Update cancelled.")
@@ -106,6 +107,7 @@ def download(info, progress=None, cancel=None) -> Path:
                 if not chunk:
                     break
                 f.write(chunk)
+                checksum.update(chunk)
                 got += len(chunk)
                 if progress:
                     progress(got, total)
@@ -113,6 +115,8 @@ def download(info, progress=None, cancel=None) -> Path:
         raise UpdateError(f"Download failed ({e}).") from None
     if info.get("size") and archive.stat().st_size != info["size"]:
         raise UpdateError("The download was incomplete - please try again.")
+    if (info.get("digest") or "").startswith("sha256:") and info["digest"][7:].lower() != checksum.hexdigest():
+        raise UpdateError("The download was damaged - please try again.")
     out = work / "new"
     try:
         if archive.name.lower().endswith(".zip"):
@@ -134,62 +138,47 @@ def download(info, progress=None, cancel=None) -> Path:
     return min(hits, key=lambda p: len(p.parts))
 
 
-def apply(new_dir: Path, target: Path = None, pid: int = None, relaunch: bool = True) -> Path:
-    """Start the helper that swaps the files after this process exits. Returns the script path."""
+def apply(new_dir: Path, target: Path | None = None, pid: int | None = None) -> Path:
+    """Windows: start the helper that swaps the files once this process has exited, then reopens
+    RetroHome. Returns the script's path."""
     target = Path(target or install_dir())
     pid = pid or os.getpid()
-    exe = target / ("RetroHome.exe" if IS_WINDOWS else "RetroHome")
-    log = cache_dir() / "update" / "update.log"
-    if IS_WINDOWS:
-        script = cache_dir() / "update" / "apply_update.bat"
-        script.write_text("\r\n".join([
-            "@echo off",
-            "chcp 65001 >nul",          # UTF-8, so user folders with accents work
-            "setlocal",
-            ":wait",
-            f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
-            "if not errorlevel 1 (",
-            "  ping -n 2 127.0.0.1 >nul",   # ~1 s pause ('timeout' fails without a visible console)
-            "  goto wait",
-            ")",
-            # copy everything over the old install (keeps any extra files the user added)
-            f'robocopy "{new_dir}" "{target}" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP > "{log}"',
-            "if errorlevel 8 goto failed",
-            f'rmdir /s /q "{new_dir.parent}"' if new_dir.parent.name == "new" else "",
-            f'if "{int(relaunch)}"=="1" start "" "{exe}"',
-            "exit /b 0",
-            ":failed",
-            f'echo Update failed - see {log} >> "{log}"',
-            f'start "" "{exe}"',
-            "exit /b 1",
-        ]) + "\r\n", encoding="utf-8")
-        # hidden console shared by the helper's commands (no flashing windows); own process group so it
-        # keeps running after RetroHome exits
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP",
-                                                                              0x200)
-        subprocess.Popen(["cmd", "/c", str(script)], creationflags=flags, close_fds=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        script = cache_dir() / "update" / "apply_update.sh"
-        script.write_text("\n".join([
-            "#!/bin/sh",
-            f"while kill -0 {pid} 2>/dev/null; do sleep 0.5; done",
-            f'cp -a "{new_dir}/." "{target}/" > "{log}" 2>&1 || {{ echo "update failed" >> "{log}"; }}',
-            f'chmod +x "{exe}" 2>/dev/null',
-            f'rm -rf "{new_dir.parent}"' if new_dir.parent.name == "new" else "",
-            f'[ "{int(relaunch)}" = "1" ] && cd "{target}" && nohup "{exe}" >/dev/null 2>&1 &',
-            "exit 0",
-        ]) + "\n", encoding="utf-8")
-        script.chmod(0o755)
-        subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, close_fds=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    exe = target / "RetroHome.exe"
+    work = cache_dir() / "update"
+    log, script = work / "update.log", work / "apply_update.bat"
+    script.write_text("\r\n".join([
+        "@echo off",
+        "chcp 65001 >nul",              # UTF-8, so user folders with accents work
+        "setlocal",
+        ":wait",
+        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
+        "if not errorlevel 1 (",
+        "  ping -n 2 127.0.0.1 >nul",   # ~1 s pause ('timeout' fails without a visible console)
+        "  goto wait",
+        ")",
+        # copy everything over the old install (keeps any extra files the user added)
+        f'robocopy "{new_dir}" "{target}" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP > "{log}"',
+        "if errorlevel 8 goto failed",
+        f'rmdir /s /q "{new_dir.parent}"' if new_dir.parent.name == "new" else "",
+        f'start "" "{exe}"',
+        "exit /b 0",
+        ":failed",
+        f'echo Update failed - see {log} >> "{log}"',
+        f'start "" "{exe}"',
+        "exit /b 1",
+    ]) + "\r\n", encoding="utf-8")
+    # hidden console shared by the helper's commands (no flashing windows); own process group so it
+    # keeps running after RetroHome exits
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+    subprocess.Popen(["cmd", "/c", str(script)], creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return script
 
 
 RECHECK_EVERY = 6 * 3600     # while RetroHome stays open
 
 
-def apply_in_place(new_dir: Path, target: Path = None) -> Path:
+def apply_in_place(new_dir: Path, target: Path | None = None) -> Path:
     """Linux: copy the new version over the install folder now. Every file is first written next to
     its final name, then all are renamed into place, so a failed copy (disk full...) changes nothing.
     Returns the new executable."""

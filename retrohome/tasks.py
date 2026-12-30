@@ -15,7 +15,7 @@ class Tasks:
                 res = fn(*args, **kwargs)
                 if callback:
                     self.done.put((callback, (res,)))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 traceback.print_exc()
                 if error:
                     self.done.put((error, (e,)))
@@ -33,7 +33,7 @@ class Tasks:
                 return
             try:
                 cb(*args)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 traceback.print_exc()
 
     def shutdown(self):

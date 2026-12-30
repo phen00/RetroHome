@@ -2,7 +2,7 @@
 import pygame
 
 from .. import gfx
-from ..app import Screen
+from ..screen import Screen
 from .common import tile_surface
 
 SIZE = 150
@@ -18,7 +18,6 @@ class LibraryGrid(Screen):
         self.sel = 0
         self.scroll = 0.0
         self.on_pick = on_pick
-        self.letter_jump = ""
 
     @property
     def cols(self):
@@ -31,7 +30,7 @@ class LibraryGrid(Screen):
     def on_action(self, a):
         games = self.games
         n = len(games)
-        if a == "b" or a == "select":
+        if a in ("b", "select"):
             self.app.pop()
             return
         if a in ("lb", "rb") and self.cats:
@@ -79,7 +78,7 @@ class LibraryGrid(Screen):
         x = gfx.W - 60
         prev_label = self.cats[(self.cat_i - 1) % len(self.cats)][1] if self.cats else ""
         next_label = self.cats[(self.cat_i + 1) % len(self.cats)][1] if self.cats else ""
-        gfx.blit_text(s, f"◂ {prev_label}   |   {next_label} ▸", (x, 52), 16, gfx.TEXT_FAINT, anchor="midright")
+        gfx.blit_text(s, f"‹  {prev_label}    |    {next_label}  ›", (x, 52), 16, gfx.TEXT_FAINT, anchor="midright")
         games = self.games
         grid_w = self.cols * SIZE + (self.cols - 1) * GAP
         x0 = (gfx.W - grid_w) // 2
@@ -88,7 +87,7 @@ class LibraryGrid(Screen):
         s.set_clip(clip)
         row_h = SIZE + GAP + 34
         first_row = max(0, int(self.scroll // row_h))
-        for row in range(first_row, first_row + 6):
+        for row in range(first_row, first_row + gfx.H // row_h + 2):
             for col in range(self.cols):
                 i = row * self.cols + col
                 if i >= len(games):

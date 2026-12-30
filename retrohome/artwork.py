@@ -65,7 +65,6 @@ class Artwork:
         self.shots = {}                # game.id -> [Path] | "pending"
         self._indexes = {}
         self._index_locks = {}
-        self._listeners = []
 
     def _migrate(self):
         marker = self.dir / ".version"
@@ -77,9 +76,6 @@ class Artwork:
             marker.write_text(CACHE_VERSION)
         except OSError:
             pass
-
-    def on_ready(self, fn):
-        self._listeners.append(fn)
 
     # ------------------------------------------------------------ box art
     def get(self, game, fetch=True):
@@ -99,30 +95,21 @@ class Artwork:
         if not fetch:
             return None
         self.state[game.id] = "pending"
-        self.tasks.submit(self._fetch, game, callback=lambda p, g=game: self._done(g, p),
-                          error=lambda e, g=game: self.state.pop(g.id, None))
+        self.tasks.submit(self._fetch, game, callback=lambda p: self.state.__setitem__(game.id, p),
+                          error=lambda e: self.state.pop(game.id, None))
         return None
 
     def refresh(self, game):
         cp = self._cache_path(game)
-        for p in (cp, cp.with_suffix(".none")):
+        no_shots = self.shot_dir / game.system.folder / (_safe(game.file_name) + ".none")
+        for p in (cp, cp.with_suffix(".none"), no_shots):
             try:
-                p.unlink()
+                p.unlink(missing_ok=True)
             except OSError:
                 pass
         self.state.pop(game.id, None)
         self.shots.pop(game.id, None)
-        try:
-            (self.shot_dir / game.system.folder / (_safe(game.file_name) + ".none")).unlink()
-        except OSError:
-            pass
         self.get(game)
-
-    def _done(self, game, path):
-        self.state[game.id] = path
-        if path:
-            for fn in self._listeners:
-                fn(game, path)
 
     def _cache_path(self, game) -> Path:
         return self.dir / game.system.folder / (_safe(game.file_name) + ".png")
@@ -207,8 +194,8 @@ class Artwork:
             self.shots[game.id] = have
             return have
         self.shots[game.id] = "pending"
-        self.tasks.submit(self._fetch_shots, game, callback=lambda r, g=game: self.shots.__setitem__(g.id, r),
-                          error=lambda e, g=game: self.shots.pop(g.id, None))
+        self.tasks.submit(self._fetch_shots, game, callback=lambda r: self.shots.__setitem__(game.id, r),
+                          error=lambda e: self.shots.pop(game.id, None))
         return []
 
     def _fetch_shots(self, game):
@@ -243,7 +230,8 @@ class Artwork:
         with lock:
             if key in self._indexes:
                 return self._indexes[key]
-            p = self.dir / "_index" / (libretro_safe(thumb_sys) + ("" if kind == "Named_Boxarts" else "." + kind) + ".json")
+            suffix = "" if kind == "Named_Boxarts" else "." + kind
+            p = self.dir / "_index" / (libretro_safe(thumb_sys) + suffix + ".json")
             names = None
             if p.exists() and time.time() - p.stat().st_mtime < 30 * 86400:
                 try:

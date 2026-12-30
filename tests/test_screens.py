@@ -227,37 +227,148 @@ def test_update_prompt(make_app, roms, web):
     assert d.app.config["skipped_update"] == "9.0.0"
 
 
-def test_browser_tries_other_graphics_setups(make_app, roms, monkeypatch):
-    """Steam Deck Gaming Mode: exit code -6 until a setup works, and that one is remembered."""
-    from retrohome.ui.screens import ralib
-    monkeypatch.setattr(ralib, "browser_available", lambda: True)
-    host = sys.modules[ralib.open_browser.__module__]
+class FakeBrowser:
+    """A browser process that crashes unless started with the setup that works."""
+
+    def __init__(self, mode, works):
+        self.code = None if mode == works else -6
+        self.stopped = False
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.stopped = True
+        self.code = 0
+    kill = terminate
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    from retrohome.ui.screens import browser_host as host
+    host_tried = []
     monkeypatch.setattr(host, "browser_available", lambda: True)
+    monkeypatch.setattr(host, "_launch_browser", lambda app, cmd, mode: host_tried.append(mode) or FakeBrowser(
+        mode, host.works))
+    host.works, host.tried = "software", host_tried
+    return host
+
+
+def test_browser_tries_other_graphics_setups(make_app, roms, browser):
+    """Steam Deck Gaming Mode: exit code -6 until a setup works, and that one is remembered."""
     d = make_app(roms)
-    tried = []
-
-    class Proc:
-        def __init__(self, mode):
-            self.mode, self.code = mode, None if mode == "software" else -6
-
-        def poll(self):
-            return self.code
-
-        def kill(self):
-            self.code = 0
-        terminate = kill
-    monkeypatch.setattr(host, "_launch_browser", lambda app, cmd, mode: tried.append(mode) or Proc(mode))
-    ralib.open_browser(d.app, {"ID": 319, "Title": "Chrono Trigger"}, "snes", "SNES")
+    browser.open_browser(d.app, {"ID": 1, "Title": "Some Game"}, "snes", "SNES")
     scr = d.app.top
-    d.settle(until=lambda: len(tried) == 3)
-    assert tried == ["normal", "no-gpu", "software"]
+    d.settle(until=lambda: len(browser.tried) == 3)
+    assert browser.tried == ["normal", "no-gpu", "software"]
     scr.ready_flag.write_text("ready")
     scr.started -= 10
-    d.settle(until=lambda: host.saved_mode(d.app) == "software")
+    d.settle(until=lambda: browser.saved_mode(d.app) == "software")
     scr.report.write_text(json.dumps([{"status": "ok", "files": ["a"], "message": "Added 1 file(s) to snes"}]))
     scr.proc.code = 0
     d.settle(until=lambda: d.screen == "Home")
     assert any("Added 1 file" in t[0] for t in d.app.toasts)
+    browser.tried.clear()
+    browser.open_browser(d.app, {"ID": 1, "Title": "Some Game"}, "snes", "SNES")
+    assert browser.tried == ["software"]
+
+
+def test_browser_that_never_works_is_explained(make_app, roms, browser):
+    browser.works = None
+    d = make_app(roms)
+    browser.open_browser(d.app, {"ID": 1, "Title": "Some Game"}, "snes", "SNES")
+    d.settle(until=lambda: d.screen == "Dialog")
+    assert "-6" in d.app.top.body and "tried 3" in d.app.top.body
+
+
+def test_browser_is_not_ended_while_it_unpacks(make_app, roms, browser):
+    browser.works = "normal"
+    d = make_app(roms)
+    browser.open_browser(d.app, {"ID": 1, "Title": "Some Game"}, "snes", "SNES")
+    scr = d.app.top
+    d.press("start")
+    assert scr.close_flag.exists()
+    scr.busy_flag.write_text("unpacking")
+    d.step()
+    scr.closing_since -= 60
+    d.step()
+    assert not scr.proc.stopped
+    scr.unpacking = False                   # nothing keeping it: now it is ended
+    d.step()
+    assert scr.proc.stopped
+
+
+def test_closing_the_browser_during_a_download_asks_first(make_app, roms, browser):
+    browser.works = "normal"
+    d = make_app(roms)
+    browser.open_browser(d.app, {"ID": 1, "Title": "Some Game"}, "snes", "SNES")
+    scr = d.app.top
+    d.press("start")
+    scr.busy_flag.write_text("downloading")
+    d.step()
+    assert scr.closing_since is None and d.screen == "BrowserOpen"
+
+
+def test_owned_games_play_instead_of_opening_the_browser(make_app, roms, browser, monkeypatch):
+    d = make_app(roms)
+    played = []
+    monkeypatch.setattr(d.app, "launch", lambda g, disc_path=None: played.append(g.title))
+    browser.get_game(d.app, 319, "Chrono Trigger", "snes", "SNES")
+    assert played == ["Chrono Trigger"] and not browser.tried
+    browser.get_game(d.app, 5, "Elsewhere", None, "Mystery Console")
+    assert d.screen == "Dialog" and "Mystery Console" in d.app.top.body
+
+
+def test_about_this_game(make_app, roms):
+    from retrohome.ui.screens.home_panels import about_rows
+    d = make_app(roms)
+    d.app.top.idx = top_games(d).index("Chrono Trigger")
+    d.settle(until=lambda: d.app.ra.game_times(319))
+    assert about_rows(d.app.ra.progress[319], d.app.ra.game_times(319)) == [
+        ("Genre", "Role-Playing Game"), ("Developer", "Square"), ("Released", "1995"), ("Players", "41,250"),
+        ("To beat", "About 18 hours"), ("To master", "About 31 hours")]
+    assert about_rows({"Genre": None, "Released": None}, {}) == []
+
+
+def test_scrolling_past_games_does_not_fetch_each_one(make_app, roms, web):
+    d = make_app(roms)
+    d.app.ra.progress.clear()
+    d.app.ra._progress_ts.clear()
+    web.calls.clear()
+    d.press("right", "right", "left", "right")
+    d.app.tasks.pool.submit(lambda: None).result()
+    assert not [c for c in web.calls if "GetGameInfoAndUserProgress" in c]
+
+
+def test_slower_when_nobody_is_there(make_app, roms, monkeypatch):
+    import pygame
+    d = make_app(roms)
+    app = d.app
+    monkeypatch.setattr(pygame.key, "get_focused", lambda: True)
+    app.t = app.last_input = 100
+    assert app.fps() == 60
+    app.t += 60
+    assert app.fps() == 30
+    monkeypatch.setattr(pygame.key, "get_focused", lambda: False)
+    assert app.fps() == 10
+
+
+def test_a_broken_screen_does_not_stop_the_app(make_app, roms, monkeypatch):
+    d = make_app(roms)
+    top = d.app.top
+    monkeypatch.setattr(top, "draw", lambda s: 1 / 0)
+    d.step()
+    assert make_app.tracebacks and "ZeroDivisionError" in make_app.tracebacks.pop()
+    monkeypatch.undo()
+
+
+def test_damaged_settings_are_mentioned(make_app, roms):
+    d = make_app(roms)
+    d.app.config.path.write_text("{ broken")
+    from retrohome.ui.app import App
+    again = App()
+    assert "damaged" in again.toasts[0][0] and again.config["name"] == "Tester"
+    again.tasks.shutdown()
 
 
 def test_every_action_on_every_screen_is_safe(make_app, roms):

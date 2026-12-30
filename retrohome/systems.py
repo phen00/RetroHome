@@ -30,9 +30,6 @@ class System:
         return self.short or self.name
 
 
-DISC = (".chd", ".cue", ".m3u", ".iso", ".gdi", ".cdi", ".ccd", ".pbp", ".cso", ".rvz",
-        ".gcz", ".wbfs", ".ecm", ".mds", ".toc", ".img", ".zso", ".7z", ".zip")
-
 _TABLE = []
 
 

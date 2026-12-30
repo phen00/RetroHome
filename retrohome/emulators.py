@@ -14,7 +14,7 @@ Override format (emulators.json):
 }
 Placeholders: {rom} full path, {romname} file name without extension, {romdir} folder.
 """
-import glob
+import fnmatch
 import json
 import os
 import re
@@ -30,8 +30,8 @@ from .paths import IS_LINUX, IS_MAC, IS_WINDOWS, cache_dir, config_dir, system_e
 STANDALONE = {
     "retroarch": dict(name="RetroArch", kw=["retroarch"], win=["RetroArch*/retroarch.exe", "RetroArch/retroarch.exe"],
                       flatpak="org.libretro.RetroArch", bin=["retroarch"], args=["{rom}"]),
-    "dolphin": dict(name="Dolphin", kw=["dolphin"], win=["Dolphin*/Dolphin.exe"], flatpak="org.DolphinEmu.dolphin-emu",
-                    bin=["dolphin-emu"], args=["-b", "-e", "{rom}"]),
+    "dolphin": dict(name="Dolphin", kw=["dolphin"], win=["Dolphin*/Dolphin.exe"],
+                    flatpak="org.DolphinEmu.dolphin-emu", bin=["dolphin-emu"], args=["-b", "-e", "{rom}"]),
     "primehack": dict(name="PrimeHack", kw=["primehack"], win=["primehack*/Dolphin.exe", "PrimeHack*/Dolphin.exe"],
                       flatpak="io.github.shiiion.primehack", bin=["primehack"], args=["-b", "-e", "{rom}"]),
     "pcsx2": dict(name="PCSX2", kw=["pcsx2"], win=["PCSX2*/pcsx2-qt*.exe", "pcsx2*/pcsx2*.exe"], flatpak="net.pcsx2.PCSX2",
@@ -92,19 +92,22 @@ class Emulators:
         self.emulation_dir = Path(emulation_dir)
         self.override_path = config_dir() / "emulators.json"
         self.overrides = {}
-        self._cache = {}
+        self.search_log = []
+        self._cache = {}            # emulator id -> command, or None when it isn't installed
+        self._exes = {}             # (folder, depth) -> programs found in it (Windows)
+        self._launchers = None      # what EmuDeck's own launcher scripts point at (Windows)
         self.reload()
 
     # ------------------------------------------------------------ setup
     def reload(self):
         self._cache.clear()
-        self.__dict__.pop("_win_index", None)
-        self.__dict__.pop("_ps1_paths", None)
+        self._exes.clear()
+        self._launchers = None
         self.overrides = {}
         if not self.override_path.exists():
             self._write_template()
         try:
-            with open(self.override_path, "r", encoding="utf-8") as f:
+            with open(self.override_path, encoding="utf-8") as f:
                 self.overrides = json.load(f)
         except (OSError, ValueError):
             self.overrides = {}
@@ -186,10 +189,9 @@ class Emulators:
 
     def _exe_index(self, root, depth):
         """All .exe files under root (to `depth` levels), cached: [(lowercase rel parts, Path)]."""
-        cache = self.__dict__.setdefault("_win_index", {})
         key = (str(root), depth)
-        if key in cache:
-            return cache[key]
+        if key in self._exes:
+            return self._exes[key]
         found = []
 
         def walk(d, level):
@@ -209,15 +211,14 @@ class Emulators:
                 except OSError:
                     continue
         walk(root, 1)
-        cache[key] = found
+        self._exes[key] = found
         return found
 
     def _windows_launcher_paths(self):
         """EmuDeck for Windows writes Emulation\\tools\\launchers\\<emu>.ps1 containing
         $emulatorFile = "...\\retroarch.exe". Read those: they say exactly where EmuDeck put each one."""
-        cache = self.__dict__.get("_ps1_paths")
-        if cache is not None:
-            return cache
+        if self._launchers is not None:
+            return self._launchers
         out = {}
         env = {k.lower(): v for k, v in os.environ.items()}
         for d in self.launcher_dirs():
@@ -236,7 +237,7 @@ class Emulators:
                 raw = re.sub(r"\$env:([A-Za-z_][A-Za-z0-9_]*)", lambda mm: env.get(mm.group(1).lower(), mm.group(0)),
                              m.group(1))
                 out[f.stem.lower()] = Path(raw)
-        self.__dict__["_ps1_paths"] = out
+        self._launchers = out
         self.log(f"EmuDeck launchers: {len(out)} found in {[str(d) for d in self.launcher_dirs()]}")
         return out
 
@@ -254,7 +255,6 @@ class Emulators:
                         exes = sorted(path.parent.glob("*.exe"))
                         for pat in spec["win"]:
                             exe_pat = pat.rpartition("/")[2].lower()
-                            import fnmatch
                             hit = next((e for e in exes if fnmatch.fnmatch(e.name.lower(), exe_pat)), None)
                             if hit:
                                 return hit
@@ -267,7 +267,6 @@ class Emulators:
         EmuDeck only checks the folder exists, and creates it for the cores either way)."""
         if not IS_WINDOWS or emu_id not in STANDALONE:
             return ""
-        import fnmatch
         spec = STANDALONE[emu_id]
         dir_pats = [p.lower().rpartition("/")[0] for p in spec["win"] if "/" in p]
         for root, _ in self.windows_emu_roots():
@@ -283,7 +282,7 @@ class Emulators:
         return ""
 
     def log(self, msg):
-        self.__dict__.setdefault("search_log", []).append(msg)
+        self.search_log.append(msg)
         print("[emulators]", msg, flush=True)
 
     def diagnostics(self):
@@ -301,7 +300,6 @@ class Emulators:
 
     def _find_windows_exe(self, emu_id, patterns):
         """Match patterns like 'PCSX2*/pcsx2-qt*.exe' at any depth (folder names may differ)."""
-        import fnmatch
         for root, depth in self.windows_emu_roots():
             index = self._exe_index(root, depth)
             for pat in patterns:
@@ -334,55 +332,46 @@ class Emulators:
 
     def find_standalone(self, emu_id: str):
         """Return a base command list for a standalone emulator, or None."""
-        if emu_id in self._cache:
-            return self._cache[emu_id]
+        if emu_id not in self._cache:
+            cmd = self._find(emu_id)
+            self._cache[emu_id] = cmd
+            self.log(f"{emu_id}: {cmd[0] if cmd else 'NOT FOUND'}")
+        return self._cache[emu_id]
+
+    def _find(self, emu_id):
+        chosen = self.overrides.get(emu_id)
+        if isinstance(chosen, str) and chosen:
+            return [chosen] if Path(chosen).exists() else shlex.split(chosen)
+        if isinstance(chosen, list) and chosen:
+            return list(chosen)
         spec = STANDALONE.get(emu_id)
-        cmd = None
-        ov = self.overrides.get(emu_id)
-        if isinstance(ov, str) and ov:
-            cmd = [ov] if Path(ov).exists() else shlex.split(ov)
-        elif isinstance(ov, list) and ov:
-            cmd = list(ov)
-        elif spec:
-            if IS_WINDOWS:
-                hit = self._from_launchers(emu_id, spec) or self._find_windows_exe(emu_id, spec["win"])
-                if hit:
-                    cmd = [str(hit)]
-                if not cmd:
-                    for b in spec["bin"]:
-                        w = shutil.which(b)
-                        if w:
-                            cmd = [w]
-                            break
-            else:
-                exclude = ("primehack",) if emu_id == "dolphin" else ()
-                script = self.find_launcher_script(spec["kw"], exclude)
-                if script:
-                    cmd = ["bash", str(script)] if IS_LINUX else [str(script)]
-                elif _flatpak_installed(spec.get("flatpak")):
-                    cmd = ["flatpak", "run", spec["flatpak"]]
-                else:
-                    for b in spec["bin"]:
-                        w = shutil.which(b)
-                        if w:
-                            cmd = [w]
-                            break
-                    if not cmd:
-                        # AppImages that EmuDeck drops into ~/Applications (or a folder chosen in Settings)
-                        app_dirs = [Path.home() / "Applications", self.emulation_dir.parent / "Applications"]
-                        if self.overrides.get("emulators_dir"):
-                            app_dirs.insert(0, Path(self.overrides["emulators_dir"]))
-                        for app_dir in app_dirs:
-                            for kw in spec["kw"]:
-                                hits = [h for h in glob.glob(str(app_dir / "*.AppImage")) if kw in Path(h).name.lower()]
-                                if hits:
-                                    cmd = [hits[0]]
-                                    break
-                            if cmd:
-                                break
-        self._cache[emu_id] = cmd
-        self.log(f"{emu_id}: {cmd[0] if cmd else 'NOT FOUND'}")
-        return cmd
+        if not spec:
+            return None
+        if IS_WINDOWS:
+            exe = self._from_launchers(emu_id, spec) or self._find_windows_exe(emu_id, spec["win"])
+            return [str(exe)] if exe else self._on_path(spec)
+        script = self.find_launcher_script(spec["kw"], ("primehack",) if emu_id == "dolphin" else ())
+        if script:
+            return ["bash", str(script)] if IS_LINUX else [str(script)]
+        if _flatpak_installed(spec.get("flatpak")):
+            return ["flatpak", "run", spec["flatpak"]]
+        return self._on_path(spec) or self._appimage(spec)
+
+    @staticmethod
+    def _on_path(spec):
+        return next(([exe] for exe in map(shutil.which, spec["bin"]) if exe), None)
+
+    def _appimage(self, spec):
+        """AppImages that EmuDeck drops into ~/Applications (or a folder chosen in Settings)."""
+        folders = [Path.home() / "Applications", self.emulation_dir.parent / "Applications"]
+        if self.overrides.get("emulators_dir"):
+            folders.insert(0, Path(self.overrides["emulators_dir"]))
+        for folder in folders:
+            for kw in spec["kw"]:
+                for app in sorted(folder.glob("*.AppImage")):
+                    if kw in app.name.lower():
+                        return [str(app)]
+        return None
 
     def retroarch_core_path(self, core: str):
         name = f"{core}_libretro" + (".dll" if IS_WINDOWS else ".dylib" if IS_MAC else ".so")
@@ -428,10 +417,10 @@ class Emulators:
         sys_ov = (self.overrides.get("systems") or {}).get(system.folder)
         if isinstance(sys_ov, list) and sys_ov:
             if not any("{rom" in a for a in sys_ov):
-                sys_ov = sys_ov + ["{rom}"]
+                sys_ov = [*sys_ov, "{rom}"]
             return fill(sys_ov), "custom"
         if isinstance(sys_ov, str) and sys_ov:
-            prefs = [sys_ov] + prefs
+            prefs = [sys_ov, *prefs]
 
         tried = []
         for pref in prefs:
@@ -447,12 +436,11 @@ class Emulators:
                 if not core_path:
                     tried.append(f"RetroArch core '{core}'")
                     continue
-                cmd = list(ra) + ["-f", "-L", str(core_path), rom]
-                return cmd, f"RetroArch · {core}"
+                return [*ra, "-f", "-L", str(core_path), rom], f"RetroArch · {core}"
             spec = STANDALONE.get(pref)
             base = self.find_standalone(pref)
             if base and spec:
-                return list(base) + fill(spec["args"]), spec["name"]
+                return [*base, *fill(spec["args"])], spec["name"]
             tried.append(spec["name"] if spec else pref)
         if not prefs:
             raise LaunchError(f"No emulator is set up for {system.name}. "
@@ -490,7 +478,7 @@ class Emulators:
         if IS_WINDOWS:
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) if first == "cmd" else 0
         try:
-            out = open(emulator_log(), "w", encoding="utf-8", errors="replace")
+            out = open(emulator_log(), "w", encoding="utf-8", errors="replace")      # noqa: SIM115
         except OSError:
             out = subprocess.DEVNULL
         try:

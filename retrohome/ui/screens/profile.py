@@ -1,23 +1,22 @@
-"""Your profile: XP and level, tracked play time, achievements per game, trophies and level crests."""
+"""Your profile: XP and level, tracked play time, achievements per game, trophies and friends."""
+from urllib.parse import quote
+
 import pygame
 
-from ...progression import (AWARD_MYTHIC, AWARD_PLATINUM, AWARD_INFO, award_from_ra)
+from ...friends import ra_time
+from ...progression import AWARD_INFO, AWARD_MYTHIC, entry_award, tally
 from ...retroach import media_url
 from .. import gfx
-from ..app import Screen
-from .common import ago, draw_icon_slot, fmt_int, tile_surface, url_image
+from ..screen import Screen
+from ..widgets import list_rows, move, pills, row_box
+from .achievements import Achievements
+from .browser_host import open_page
+from .common import ago, draw_icon_slot, fmt_hours, fmt_int, online_dot, tile_surface, url_image
+from .keyboard import Keyboard
 
 TABS = ["Overview", "Played games", "Trophy case", "Friends"]
 FRIENDS = 3
 RECENT = 5
-
-
-def fmt_hours(secs):
-    secs = int(secs or 0)
-    h, m = secs // 3600, (secs % 3600) // 60
-    if h:
-        return f"{h}h {m:02d}m"
-    return f"{m}m" if m else ("<1m" if secs else "0m")
 
 
 class Profile(Screen):
@@ -26,80 +25,67 @@ class Profile(Screen):
         self.tab = tab
         self.sel = 0
         self.scroll = 0
+        self._cache = {}        # name -> (state it was worked out from, rows)
 
     # ------------------------------------------------------------ data
+    def _cached(self, name, make):
+        """These lists only change when a refresh, scan or play session does: don't redo them every frame."""
+        ra, lib = self.app.ra, self.app.library
+        state = (ra.version, lib.version, self.app.config.active_id)
+        if self._cache.get(name, (None,))[0] != state:
+            self._cache[name] = (state, make())
+        return self._cache[name][1]
+
     def _recent(self):
-        rows = self._history()
-        rows.sort(key=lambda r: -(r[2].get("last") or 0))
-        return rows[:RECENT]
+        return self._cached("recent", lambda: sorted(self._history(), key=lambda r: -(r[2].get("last") or 0))[:RECENT])
 
     def _history(self):
-        """Games timed in RetroHome: [(game or None, game_id, history entry, RA entry or None)]."""
-        hist = self.app.config.profile.get("history", {}) or {}
+        """Games timed in RetroHome: [(game or None, game_id, history entry, None)]."""
         lib = self.app.library.by_id
-        rows = [(lib.get(gid), gid, e, None) for gid, e in hist.items() if e.get("count") or e.get("playtime")]
-        rows.sort(key=lambda r: (-(r[2].get("playtime") or 0), -(r[2].get("last") or 0)))
-        return rows
+        return self._cached("history", lambda: [(lib.get(gid), gid, e, None)
+                                                for gid, e in (self.app.config["history"] or {}).items()
+                                                if e.get("count") or e.get("playtime")])
 
     def _played(self):
         """Every game you've played: your whole RetroAchievements history plus anything timed in
         RetroHome, newest activity first. [(game or None, game_id, history entry, RA entry or None)]"""
-        ra, lib = self.app.ra, self.app.library
-        hist = self.app.config.profile.get("history", {}) or {}
-        key = (ra.version, lib.version, len(ra.completion), sum(e.get("count", 0) for e in hist.values()))
-        if getattr(self, "_played_key", None) == key:
-            return self._played_rows
-        from ...friends import ra_time
-        by_ra = {}
-        for g in lib.all:
-            if g.ra_game_id:
-                by_ra.setdefault(g.ra_game_id, g)
-        rows, seen = [], set()
-        for c in ra.completion:
+        return self._cached("played", self._find_played)
+
+    def _find_played(self):
+        hist, by_ra = self.app.config["history"] or {}, self.app.library.by_ra
+        rows = {}
+        for c in self.app.ra.completion:
             rid = int(c.get("GameID") or 0)
             game = by_ra.get(rid)
             gid = game.id if game else f"ra/{rid}"
             e = dict(hist.get(gid) or {})
             e["last"] = max(e.get("last") or 0, ra_time(c.get("MostRecentAwardedDate")))
-            rows.append((game, gid, e, c))
-            seen.add(gid)
-        for game, gid, e, _ in self._history():
-            if gid not in seen:
-                rows.append((game, gid, e, None))
-        rows.sort(key=lambda r: -(r[2].get("last") or 0))
-        self._played_key, self._played_rows = key, rows
-        return rows
+            rows[gid] = (game, gid, e, c)
+        for row in self._history():
+            rows.setdefault(row[1], row)
+        return sorted(rows.values(), key=lambda r: -(r[2].get("last") or 0))
 
-    def _ra_for(self, game):
-        """(got, total, award) for a library game from RetroAchievements data, or None."""
-        if not game or not game.ra_game_id:
-            return None
+    def _achievements_of(self, game, c):
+        """(got, total, award) for a game in your library and/or its RetroAchievements list entry, or None."""
         ra = self.app.ra
-        prog = ra.progress.get(game.ra_game_id)
-        if prog:
-            achs = list((prog.get("Achievements") or {}).values())
-            got = sum(1 for a in achs if a.get("DateEarned") or a.get("DateEarnedHardcore"))
-            hc = sum(1 for a in achs if a.get("DateEarnedHardcore"))
-            return got, len(achs), award_from_ra(prog.get("HighestAwardKind") or "", got, hc, len(achs))
-        c = ra.library_completion(game)
-        if c:
-            total = int(c.get("MaxPossible") or 0)
-            got = int(c.get("NumAwarded") or 0)
-            return got, total, award_from_ra(c.get("HighestAwardKind"), got, int(c.get("NumAwardedHardcore") or 0),
-                                             total)
-        return 0, int(game.extra.get("ra_count") or 0), ""
+        if game and game.ra_game_id:
+            prog = ra.progress.get(game.ra_game_id)
+            if prog:
+                n = tally(prog)
+                return n.got, n.total, n.award
+            c = c or ra.library_completion(game)
+            if not c:
+                return 0, int(game.extra.get("ra_count") or 0), ""
+        return (int(c.get("NumAwarded") or 0), int(c.get("MaxPossible") or 0), entry_award(c)) if c else None
 
     def _trophies(self):
-        out = []
-        for c in self.app.ra.completion:
-            a = award_from_ra(c.get("HighestAwardKind"), int(c.get("NumAwarded") or 0),
-                              int(c.get("NumAwardedHardcore") or 0), int(c.get("MaxPossible") or 0))
-            if a:
-                out.append((AWARD_INFO[a]["rank"], c.get("HighestAwardDate") or c.get("MostRecentAwardedDate") or "",
-                            a, c))
-        out.sort(key=lambda x: x[1], reverse=True)
-        out.sort(key=lambda x: -x[0])
-        return out
+        """[(award, date, RA entry)]: Mythic first, then Platinum, newest first within each."""
+        def find():
+            out = [(entry_award(c), c.get("HighestAwardDate") or c.get("MostRecentAwardedDate") or "", c)
+                   for c in self.app.ra.completion]
+            out = sorted((t for t in out if t[0]), key=lambda t: t[1], reverse=True)
+            return sorted(out, key=lambda t: -AWARD_INFO[t[0]]["rank"])
+        return self._cached("trophies", find)
 
     def _rows(self):
         return self._recent() if self.tab == 0 else self._played() if self.tab == 1 else []
@@ -118,13 +104,9 @@ class Profile(Screen):
         if not self.app.ra.enabled:
             self.app.toast("Sign in to RetroAchievements first (Settings)")
             return
-        from .keyboard import Keyboard
 
         def entered(name):
-            name = (name or "").strip()
             if name:
-                from urllib.parse import quote
-                from .ralib import open_page
                 open_page(self.app, f"https://retroachievements.org/user/{quote(name)}", f"Add {name}")
         self.app.push(Keyboard(self.app, "Friend's RetroAchievements username", "", entered,
                                hint="Their page opens - press Follow there (sign in to RA the first time)"))
@@ -141,11 +123,10 @@ class Profile(Screen):
         if not f["game_id"]:
             return
         if a == "a":
-            from .achievements import Achievements
             self.app.push(Achievements.for_ra_game(self.app, {"GameID": f["game_id"], "GameTitle": f["game"],
                                                               "ConsoleName": f["console"], "ImageIcon": ""}))
         elif a == "x":
-            game = next((g for g in self.app.library.all if g.ra_game_id == f["game_id"]), None)
+            game = self.app.library.by_ra.get(f["game_id"])
             if game:
                 self.app.launch(game)
             else:
@@ -161,8 +142,7 @@ class Profile(Screen):
             if self.tab == FRIENDS:
                 self.app.friends.refresh(every=30)
         elif a in ("up", "down"):
-            n = self._list_len()
-            self.sel = max(0, min(max(0, n - 1), self.sel + (1 if a == "down" else -1)))
+            self.sel = move(self.sel, a, max(1, self._list_len()))
         elif a == "y":
             self.app.ra.refresh(force=True)
             if self.tab == FRIENDS:
@@ -177,22 +157,19 @@ class Profile(Screen):
             game, _, _, c = rows[min(self.sel, len(rows) - 1)]
             if game is None:
                 if a == "a" and c:
-                    from .achievements import Achievements
                     self.app.push(Achievements.for_ra_game(self.app, c))
                 else:
                     self.app.toast("That game isn't in your library")
             elif a == "x":
                 self.app.launch(game)
             elif game.ra_game_id and self.app.ra.enabled:
-                from .achievements import Achievements
                 self.app.push(Achievements(self.app, game))
             else:
                 self.app.toast("No RetroAchievements set for this game")
         elif a == "a" and self.tab == 2:
             items = self._trophies()
             if items:
-                from .achievements import Achievements
-                self.app.push(Achievements.for_ra_game(self.app, items[min(self.sel, len(items) - 1)][3]))
+                self.app.push(Achievements.for_ra_game(self.app, items[min(self.sel, len(items) - 1)][2]))
 
     # ------------------------------------------------------------ drawing
     def draw(self, s):
@@ -204,25 +181,13 @@ class Profile(Screen):
         sub = f"RetroAchievements: {cfg['ra_user']}" if cfg["ra_user"] else "RetroAchievements not linked"
         remote = cfg["remote"] or {}
         if remote.get("token"):
-            sub += f"   ·   Signed in as {remote.get('email') or remote.get('username')}" + \
-                (f" ({self.app.online_status})" if self.app.online_status else "")
+            status = f" ({self.app.online_status})" if self.app.online_status else ""
+            sub += f"   ·   Signed in as {remote.get('email') or remote.get('username')}{status}"
         gfx.blit_text(s, sub, (x, 74), 16, gfx.TEXT_DIM, max_w=gfx.W - 120)
-        tx = x
-        for i, t in enumerate(TABS):
-            w = gfx.measure(t, 17, True)[0] + 30
-            r = pygame.Rect(tx, 106, w, 38)
-            on = i == self.tab
-            gfx.rrect(s, gfx.TEXT if on else (255, 255, 255, 28), r, 19)
-            gfx.blit_text(s, t, r.center, 17, (10, 14, 30) if on else gfx.TEXT, True, anchor="center")
-            tx += w + 10
+        pills(s, TABS, self.tab, 106, x=x)
         [self._overview, self._played_tab, self._trophy_case, self._friends_tab][self.tab](s)
 
     # ------------------------------------------------------------ overview
-    def _shelf(self):
-        """Mythic first, then Platinum, newest first within each."""
-        items = [t for t in self._trophies() if t[2] in (AWARD_MYTHIC, AWARD_PLATINUM)]
-        return items
-
     def _overview(self, s):
         ra = self.app.ra
         p = ra.prog
@@ -233,7 +198,7 @@ class Profile(Screen):
         card = pygame.Rect(60, 166, gfx.W - 120, 150)
         gfx.rrect(s, (255, 255, 255, 14), card, 18)
         if p:
-            gfx.level_badge(s, (card.x + 92, card.centery - 2), p.level, 104, self.app.t)
+            gfx.level_badge(s, (card.x + 92, card.centery - 2), p.level, 104)
             x = card.x + 190
             bw = card.right - 30 - x
             gfx.blit_text(s, f"Level {p.level}", (x, card.y + 18), 32, gfx.TEXT, True)
@@ -281,7 +246,8 @@ class Profile(Screen):
                 if y + row_h > left.bottom - 6:
                     break
                 r = pygame.Rect(left.x + 10, y, left.w - 20, row_h - 6)
-                self._game_row(s, r, game, gid, e, i == self.sel, compact=True, c=c)
+                row_box(s, r, i == self.sel, self.app.t, 12)
+                self._game_row(s, r, game, gid, e, c, compact=True)
                 y += row_h
         self._draw_shelf(s, shelf)
 
@@ -304,8 +270,8 @@ class Profile(Screen):
         return box.bottom
 
     def _draw_shelf(self, s, box):
-        items = self._shelf()
-        mythic = sum(1 for t in items if t[2] == AWARD_MYTHIC)
+        items = self._trophies()
+        mythic = sum(1 for t in items if t[0] == AWARD_MYTHIC)
         plat = len(items) - mythic
         gfx.blit_text(s, "Trophy shelf", (box.x + 22, box.y + 16), 18, gfx.TEXT, True)
         gfx.blit_text(s, f"{mythic} Mythic  ·  {plat} Platinum", (box.right - 22, box.y + 19), 14, gfx.TEXT_DIM,
@@ -319,14 +285,13 @@ class Profile(Screen):
         rows = max(1, (box.h - 70 + gap) // (size + gap))
         cap = cols * rows
         show = items[:cap - 1] if len(items) > cap else items
-        for i, (_, _, award, c) in enumerate(show):
+        for i, (award, _, c) in enumerate(show):
             col, row = i % cols, i // cols
             x = box.x + 22 + col * (size + gap)
             y = box.y + 52 + row * (size + gap)
             icon = url_image(self.app, media_url(c.get("ImageIcon", "")), size, radius=12)
             draw_icon_slot(s, (x, y, size, size), icon, 12)
-            ring = AWARD_INFO[award]["color"]
-            gfx.draw.rect(s, ring, (x - 2, y - 2, size + 4, size + 4), 2, border_radius=14)
+            gfx.rrect(s, AWARD_INFO[award]["color"], (x - 2, y - 2, size + 4, size + 4), 14, 2)
             gfx.award_emblem(s, (x + size - 4, y + 4), award, 26, self.app.t)
         if len(items) > len(show):
             i = len(show)
@@ -337,10 +302,7 @@ class Profile(Screen):
                           anchor="center")
 
     # ------------------------------------------------------------ rows
-    def _game_row(self, s, r, game, gid, e, sel, compact=False, c=None):
-        gfx.rrect(s, gfx.PANEL_HI if sel else (255, 255, 255, 10), r, 12)
-        if sel:
-            gfx.glow_border(s, r, 12, self.app.t)
+    def _game_row(self, s, r, game, gid, e, c=None, compact=False):
         ts = r.h - 12
         if game:
             s.blit(tile_surface(self.app, game, ts, 8), (r.x + 6, r.y + 6))
@@ -352,11 +314,7 @@ class Profile(Screen):
         else:
             draw_icon_slot(s, (r.x + 6, r.y + 6, ts, ts), None, 8)
             title, system = gid.split("/", 1)[-1], gid.split("/", 1)[0]
-        info = self._ra_for(game)
-        if not (info and info[1]) and c and int(c.get("MaxPossible") or 0):
-            got, tot = int(c.get("NumAwarded") or 0), int(c.get("MaxPossible") or 0)
-            info = (got, tot, award_from_ra(c.get("HighestAwardKind"), got, int(c.get("NumAwardedHardcore") or 0),
-                                            tot))
+        info = self._achievements_of(game, c)
         ach_w = 170
         tx = r.x + ts + 20
         text_w = r.right - tx - ach_w - (24 if compact else 130)
@@ -387,15 +345,6 @@ class Profile(Screen):
             gfx.blit_text(s, fmt_hours(secs) if secs else "–", (r.right - 20, r.centery), 20,
                           gfx.TEXT if secs else gfx.TEXT_FAINT, True, anchor="midright")
 
-    def _scroll_rows(self, n, y0, row_h):
-        visible = max(1, (gfx.H - 60 - y0) // row_h)
-        self.sel = min(self.sel, max(0, n - 1))
-        if self.sel < self.scroll:
-            self.scroll = self.sel
-        elif self.sel >= self.scroll + visible:
-            self.scroll = self.sel - visible + 1
-        return range(self.scroll, min(n, self.scroll + visible))
-
     def _played_tab(self, s):
         rows = self._played()
         total = sum(e.get("playtime", 0) for _, _, e, _ in rows)
@@ -407,25 +356,17 @@ class Profile(Screen):
             gfx.blit_text(s, "Play something! Time is recorded from launch until the emulator closes.",
                           (60, 200), 18, gfx.TEXT_FAINT)
             return
-        y0, row_h = 192, 72
-        for i in self._scroll_rows(len(rows), y0, row_h):
+        for i, r in list_rows(self, s, len(rows), 192, 72, gap=8, radius=12):
             game, gid, e, c = rows[i]
-            r = pygame.Rect(60, y0 + (i - self.scroll) * row_h, gfx.W - 120, row_h - 8)
-            self._game_row(s, r, game, gid, e, i == self.sel, c=c)
+            self._game_row(s, r, game, gid, e, c=c)
 
     def _trophy_case(self, s):
         items = self._trophies()
         if not items:
             gfx.blit_text(s, "Beat a game to earn your first Platinum.", (60, 180), 20, gfx.TEXT_FAINT)
             return
-        y0, row_h = 166, 80
-        for i in self._scroll_rows(len(items), y0, row_h):
-            _, date, award, c = items[i]
-            r = pygame.Rect(60, y0 + (i - self.scroll) * row_h, gfx.W - 120, row_h - 10)
-            sel = i == self.sel
-            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 14)
-            if sel:
-                gfx.glow_border(s, r, 14, self.app.t)
+        for i, r in list_rows(self, s, len(items), 166, 80):
+            award, date, c = items[i]
             icon = url_image(self.app, media_url(c.get("ImageIcon", "")), 56, radius=8)
             draw_icon_slot(s, (r.x + 7, r.y + 7, 56, 56), icon, 8)
             gfx.blit_text(s, c.get("Title", ""), (r.x + 80, r.y + 10), 20, gfx.TEXT, True, max_w=r.w - 420)
@@ -449,13 +390,7 @@ class Profile(Screen):
         gfx.blit_text(s, status, (60, 160), 16, gfx.RED if fr.error and not fr.loaded else gfx.TEXT_DIM)
         gfx.blit_text(s, "Friends are the people you follow on RetroAchievements", (gfx.W - 60, 160), 14,
                       gfx.TEXT_FAINT, anchor="topright")
-        y0, row_h = 192, 84
-        for i in self._scroll_rows(len(fr.list) + 1, y0, row_h):
-            r = pygame.Rect(60, y0 + (i - self.scroll) * row_h, gfx.W - 120, row_h - 10)
-            sel = i == self.sel
-            gfx.rrect(s, gfx.PANEL_HI if sel else gfx.PANEL, r, 14)
-            if sel:
-                gfx.glow_border(s, r, 14, self.app.t)
+        for i, r in list_rows(self, s, len(fr.list) + 1, 192, 84):
             if i == 0:
                 gfx.rrect(s, (255, 255, 255, 24), (r.x + 9, r.y + 9, 56, 56), 28)
                 gfx.blit_text(s, "+", (r.x + 37, r.y + 35), 34, gfx.TEXT, True, anchor="center")
@@ -465,14 +400,13 @@ class Profile(Screen):
                 continue
             self._friend_row(s, r, fr.list[i - 1])
         if fr.loaded and not fr.list:
-            gfx.blit_text(s, "You're not following anyone yet.", (60, y0 + row_h + 20), 18, gfx.TEXT_FAINT)
+            gfx.blit_text(s, "You're not following anyone yet.", (60, 296), 18, gfx.TEXT_FAINT)
 
     def _friend_row(self, s, r, f):
         av = url_image(self.app, f["pic"], 56, circle=True)
         draw_icon_slot(s, (r.x + 9, r.y + 9, 56, 56), av, 28)
         if f["playing"]:
-            gfx.draw.circle(s, (12, 18, 34), (r.x + 58, r.y + 58), 10)
-            gfx.draw.circle(s, gfx.GREEN, (r.x + 58, r.y + 58), 7)
+            online_dot(s, (r.x + 58, r.y + 58), 7)
         tx = r.x + 84
         icon_w = 64 if f["game"] else 0
         name_w = gfx.blit_text(s, f["user"], (tx, r.y + 10), 20, gfx.TEXT, True, max_w=360).w
@@ -486,7 +420,7 @@ class Profile(Screen):
                       gfx.GOLD, True, anchor="topright")
         line_w = r.right - tx - icon_w - 40
         if f["playing"]:
-            what = f"Playing {f['game']}" + (f"  ·  {f['console']}" if f["console"] else "") if f["game"] else "Playing now"
+            what = "  ·  ".join(x for x in (f"Playing {f['game']}", f["console"]) if x) if f["game"] else "Playing now"
             gfx.blit_text(s, what, (tx, r.y + 38), 15, gfx.GREEN, True, max_w=line_w)
             if f["presence"] and f["presence"] != f["game"]:
                 gfx.blit_text(s, f["presence"], (tx, r.y + 56), 13, gfx.TEXT_DIM, max_w=line_w)
@@ -513,7 +447,5 @@ class Profile(Screen):
             h = [("a", "Achievements")] + ([("x", "Play")] if game else [])
         elif self.tab == 2:
             h = [("a", "Achievements")]
-        return h + [("lb", "Prev tab"), ("rb", "Next tab"), ("y", "Refresh"), ("b", "Back")]
+        return [*h, ("lb", "Prev tab"), ("rb", "Next tab"), ("y", "Refresh"), ("b", "Back")]
 
-
-__all__ = ["Profile"]

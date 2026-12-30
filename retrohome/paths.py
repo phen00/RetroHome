@@ -1,5 +1,6 @@
 """Where RetroHome keeps its settings and caches."""
 import os
+import string
 import sys
 from pathlib import Path
 
@@ -86,17 +87,10 @@ def cache_dir() -> Path:
     return d
 
 
-def is_steam_deck() -> bool:
-    if not IS_LINUX:
-        return False
-    try:
-        with open("/sys/devices/virtual/dmi/id/board_vendor") as f:
-            vendor = f.read().strip().lower()
-        with open("/sys/devices/virtual/dmi/id/product_name") as f:
-            product = f.read().strip().lower()
-        return "valve" in vendor and product in ("jupiter", "galileo")
-    except OSError:
-        return os.environ.get("SteamDeck") == "1"
+def in_gaming_mode() -> bool:
+    """Steam Deck Gaming Mode: windows are managed by gamescope, so RetroHome leaves its own alone."""
+    return bool(os.environ.get("GAMESCOPE_WAYLAND_DISPLAY")) or \
+        "gamescope" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
 
 
 def default_rom_dir_candidates() -> list:
@@ -104,7 +98,6 @@ def default_rom_dir_candidates() -> list:
     cands = []
     home = Path.home()
     if IS_WINDOWS:
-        import string
         for letter in string.ascii_uppercase:
             root = Path(f"{letter}:/")
             try:

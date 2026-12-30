@@ -3,6 +3,7 @@ import json
 import os
 import ssl
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -42,22 +43,41 @@ def make_context() -> ssl.SSLContext:
     return ctx
 
 
-_ctx = make_context()
+SSL_CONTEXT = make_context()
+
+RETRY_CODES = (429, 502, 503, 504)      # "slow down" and passing server trouble
+RETRIES = 3
+MAX_WAIT = 20.0
 
 
 class HttpError(OSError):
-    def __init__(self, code, msg=""):
+    def __init__(self, code, msg="", retry_after=None):
         super().__init__(f"HTTP {code} {msg}".strip())
         self.code = code
+        self.retry_after = retry_after      # seconds the server asked us to wait, if it said
+
+
+def _get_once(url: str, timeout: float) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        after = e.headers.get("Retry-After", "") if e.headers else ""
+        raise HttpError(e.code, e.reason, float(after) if after.isdigit() else None) from None
 
 
 def get(url: str, timeout: float = 20) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ctx) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        raise HttpError(e.code, e.reason) from None
+    """Fetch a URL (call from a worker thread). A busy or rate-limiting server gets a few more tries,
+    each after a longer pause."""
+    for attempt in range(RETRIES + 1):
+        try:
+            return _get_once(url, timeout)
+        except HttpError as e:
+            if e.code not in RETRY_CODES or attempt == RETRIES:
+                raise
+            time.sleep(min(MAX_WAIT, e.retry_after if e.retry_after is not None else 2 ** attempt))
+    raise AssertionError("unreachable")
 
 
 def get_json(url: str, timeout: float = 30):

@@ -53,6 +53,49 @@ def test_settings_from_1_0_17_load_unchanged():
     assert {k: now[k] for k in old} == old
 
 
+@pytest.mark.parametrize("damage", ["", "{ half a file", "[]"])
+def test_damaged_settings_fall_back_to_the_last_good_copy(damage):
+    c = Config()
+    c.set_active(c.new_profile("Ana"))
+    c.toggle_fav("snes/a.sfc")
+    Config()                            # RetroHome starts normally once more...
+    c.path.write_text(damage)           # ...then the battery dies while saving
+    again = Config()
+    assert again.recovered and again["name"] == "Ana" and again.is_fav("snes/a.sfc")
+    again.save()
+    assert Config()["name"] == "Ana"
+
+
+def test_users_do_not_share_lists():
+    c = Config()
+    c["browser_mode"]["gaming"] = "software"
+    c.set_active(c.new_profile("A"))
+    c.toggle_fav("x")
+    c.set_active(c.new_profile("B"))
+    assert not c.is_fav("x")
+    from retrohome import config
+    assert config.GLOBAL_DEFAULTS["browser_mode"] == {}
+
+
+# ---------------------------------------------------------------- network
+def test_rate_limited_requests_are_retried(monkeypatch):
+    from retrohome import net
+    answers, waits = [net.HttpError(429, retry_after=7.0), net.HttpError(503), b"ok"], []
+
+    def once(url, timeout):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(net, "_get_once", once)
+    monkeypatch.setattr(net.time, "sleep", waits.append)
+    assert net.get("https://x") == b"ok" and waits == [7.0, 2]
+    answers[:] = [net.HttpError(404)]
+    with pytest.raises(net.HttpError):
+        net.get("https://x")
+    assert len(waits) == 2
+
+
 # ---------------------------------------------------------------- accounts
 def test_pin():
     h = accounts.hash_pin("1234")

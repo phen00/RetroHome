@@ -7,24 +7,36 @@ reads when the browser closes.
     python -m retrohome.browser --url URL --rom-dir DIR --folder psx --report out.json
 """
 import argparse
+import contextlib
 import json
 import os
-import queue
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QCursor, QKeySequence
+from PyQt6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PyQt6.QtTest import QTest
 from PyQt6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QProgressBar,
-                             QToolBar, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QProgressBar,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .installer import InstallError, install
-from .paths import cache_dir
+from .padstyle import family_from_name, text_label
+from .paths import cache_dir, resource, system_env
+from .rakey import SETTINGS_URL, find_key, find_user, key_from_clipboard
 from .systems import get_system
 
 STYLE = """
@@ -42,7 +54,8 @@ QProgressBar::chunk { background: #40a0ff; border-radius: 6px; }
 
 
 class Pad:
-    """Optional gamepad polling via pygame (no window). Silent no-op if unavailable."""
+    """Gamepad polling via pygame, without a visible window. Does nothing if there's no pygame."""
+    RAW_BUTTONS = {0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 6: "select", 7: "start"}
 
     def __init__(self):
         self.ok = False
@@ -52,105 +65,84 @@ class Pad:
         os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
         os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
         # PlayStation / Switch / Stadia pads are read directly (HIDAPI) for reliable input
-        for hint in ("SDL_JOYSTICK_HIDAPI_PS4", "SDL_JOYSTICK_HIDAPI_PS5", "SDL_JOYSTICK_HIDAPI_SWITCH",
-                     "SDL_JOYSTICK_HIDAPI_STADIA", "SDL_JOYSTICK_HIDAPI_XBOX"):
-            os.environ.setdefault(hint, "1")
+        for pad in ("PS4", "PS5", "SWITCH", "STADIA", "XBOX"):
+            os.environ.setdefault(f"SDL_JOYSTICK_HIDAPI_{pad}", "1")
         try:
             import pygame
             from pygame._sdl2 import controller
+
+            from .ui.input import PAD_BUTTONS
             # A hidden 1x1 window lets SDL receive controller input on Windows (RawInput / WGI need a
             # window); fall back to the window-less driver if that isn't possible.
             try:
                 pygame.display.init()
                 pygame.display.set_mode((1, 1), pygame.HIDDEN | pygame.NOFRAME)
-            except Exception:  # noqa: BLE001
+            except pygame.error:
                 pygame.display.quit()
                 os.environ["SDL_VIDEODRIVER"] = "dummy"
                 pygame.display.init()
             pygame.joystick.init()
             controller.init()
-            self.pg, self.ctrl = pygame, controller
-            self.pads = []
-            self.raw = []
-            self.count = -1
-            self.ok = True
-        except Exception:  # noqa: BLE001
-            self.ok = False
+        except Exception:       # whatever is wrong, the browser still works with mouse and keyboard
+            return
+        self.pg, self.ctrl, self.buttons = pygame, controller, PAD_BUTTONS
+        self.pads, self.raw, self.known = [], [], None
+        self.ok = True
 
     def _refresh(self):
-        n = self.pg.joystick.get_count()
-        if n == self.count:
-            return
-        self.count = n
-        self.pads, self.raw = [], []
-        from .padstyle import family_from_name
-        for i in range(n):
+        """Open whatever is plugged in now, if that has changed."""
+        sticks = []
+        for i in range(self.pg.joystick.get_count()):
             try:
-                name = self.pg.joystick.Joystick(i).get_name()
-                self.family = family_from_name(name)
-            except Exception:  # noqa: BLE001
+                sticks.append((i, self.pg.joystick.Joystick(i)))
+            except self.pg.error:
                 pass
+        ids = [j.get_instance_id() for _, j in sticks]
+        if ids == self.known:
+            return
+        self.known, self.pads, self.raw = ids, [], []
+        for i, stick in sticks:
+            self.family = family_from_name(stick.get_name())
             try:
                 if self.ctrl.is_controller(i):
                     self.pads.append(self.ctrl.Controller(i))
                     continue
-            except Exception:  # noqa: BLE001
+            except self.pg.error:
                 pass
-            try:   # not in SDL's controller database: read it as a plain joystick
-                j = self.pg.joystick.Joystick(i)
-                j.init()
-                self.raw.append(j)
-            except Exception:  # noqa: BLE001
-                pass
+            stick.init()        # not in SDL's controller database: read it as a plain joystick
+            self.raw.append(stick)
+
+    def _read_pad(self, c):
+        P = self.pg
+        axes = [c.get_axis(a) / 32767.0 for a in (P.CONTROLLER_AXIS_LEFTX, P.CONTROLLER_AXIS_LEFTY,
+                                                  P.CONTROLLER_AXIS_RIGHTX, P.CONTROLLER_AXIS_RIGHTY)]
+        return axes, {name for b, name in self.buttons.items() if c.get_button(b)}
+
+    def _read_raw(self, j):
+        axes = [j.get_axis(0), j.get_axis(1), 0.0, 0.0] if j.get_numaxes() >= 2 else [0.0] * 4
+        held = {name for b, name in self.RAW_BUTTONS.items() if b < j.get_numbuttons() and j.get_button(b)}
+        if j.get_numhats() and j.get_hat(0)[1]:
+            held.add("up" if j.get_hat(0)[1] > 0 else "down")
+        return axes, held
 
     def poll(self):
         """-> (lx, ly, rx, ry, pressed_now:set) with axes in -1..1."""
         if not self.ok:
             return 0, 0, 0, 0, set()
-        P = self.pg
-        P.event.pump()
+        self.pg.event.pump()
         self._refresh()
-        lx = ly = rx = ry = 0.0
-        held = set()
-        names = {P.CONTROLLER_BUTTON_A: "a", P.CONTROLLER_BUTTON_B: "b", P.CONTROLLER_BUTTON_X: "x",
-                 P.CONTROLLER_BUTTON_Y: "y", P.CONTROLLER_BUTTON_LEFTSHOULDER: "lb",
-                 P.CONTROLLER_BUTTON_RIGHTSHOULDER: "rb", P.CONTROLLER_BUTTON_START: "start",
-                 P.CONTROLLER_BUTTON_BACK: "select", P.CONTROLLER_BUTTON_GUIDE: "guide",
-                 P.CONTROLLER_BUTTON_DPAD_UP: "up",
-                 P.CONTROLLER_BUTTON_DPAD_DOWN: "down", P.CONTROLLER_BUTTON_DPAD_LEFT: "left",
-                 P.CONTROLLER_BUTTON_DPAD_RIGHT: "right"}
-        for c in self.pads:
-            try:
-                ax = [c.get_axis(a) / 32767.0 for a in (P.CONTROLLER_AXIS_LEFTX, P.CONTROLLER_AXIS_LEFTY,
-                                                       P.CONTROLLER_AXIS_RIGHTX, P.CONTROLLER_AXIS_RIGHTY)]
-                if abs(ax[0]) > abs(lx): lx = ax[0]   # noqa: E701
-                if abs(ax[1]) > abs(ly): ly = ax[1]   # noqa: E701
-                if abs(ax[2]) > abs(rx): rx = ax[2]   # noqa: E701
-                if abs(ax[3]) > abs(ry): ry = ax[3]   # noqa: E701
-                for b, name in names.items():
-                    if c.get_button(b):
-                        held.add(name)
-            except Exception:  # noqa: BLE001
-                continue
-        raw_buttons = {0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 6: "select", 7: "start"}
-        for j in self.raw:
-            try:
-                if j.get_numaxes() >= 2:
-                    if abs(j.get_axis(0)) > abs(lx): lx = j.get_axis(0)   # noqa: E701
-                    if abs(j.get_axis(1)) > abs(ly): ly = j.get_axis(1)   # noqa: E701
-                for b, name in raw_buttons.items():
-                    if b < j.get_numbuttons() and j.get_button(b):
-                        held.add(name)
-                if j.get_numhats():
-                    hx, hy = j.get_hat(0)
-                    if hy > 0: held.add("up")      # noqa: E701
-                    if hy < 0: held.add("down")    # noqa: E701
-            except Exception:  # noqa: BLE001
-                continue
+        axes, held = [0.0] * 4, set()
+        for read, devices in ((self._read_pad, self.pads), (self._read_raw, self.raw)):
+            for d in devices:
+                try:
+                    a, h = read(d)
+                except self.pg.error:       # just unplugged
+                    continue
+                axes = [max(x, y, key=abs) for x, y in zip(axes, a, strict=True)]   # whichever stick moves most
+                held |= h
         pressed = held - self.prev
-        self.prev = held
-        self.held = held
-        return lx, ly, rx, ry, pressed
+        self.prev = self.held = held
+        return (*axes, pressed)
 
 
 class View(QWebEngineView):
@@ -165,10 +157,11 @@ class Browser(QMainWindow):
         self.system = get_system(a.folder) if a.folder else None   # None: plain page, no ROM downloads
         self.report_path = Path(a.report)
         self.results = []
-        self.jobs = queue.Queue()
         self.downloads = {}
         self.active = 0                 # unpack jobs running
+        self.warned_at = 0.0            # when closing was first tried during a download
         self.active_lock = threading.Lock()
+        self.report_lock = threading.Lock()
         self.setWindowTitle(f"RetroHome Browser - {a.title}")
         self.setStyleSheet(STYLE)
 
@@ -219,13 +212,12 @@ class Browser(QMainWindow):
         self.dl_bar.hide()
         self.hint = QLabel("")
         self.hint.setObjectName("hint")
-        hint = self.hint
         self.pad_family = a.pad_family or "xbox"
         self._set_hint()
         lay.addWidget(self.where)
         lay.addWidget(self.dl_bar)
         lay.addWidget(self.status, 1)
-        lay.addWidget(hint)
+        lay.addWidget(self.hint)
         self.load_bar = QProgressBar()
         self.load_bar.setMaximumHeight(3)
         self.load_bar.setTextVisible(False)
@@ -239,7 +231,7 @@ class Browser(QMainWindow):
         v.addWidget(bar)
         self.setCentralWidget(central)
 
-        self.grab_key = bool(getattr(a, "grab_ra_key", False))
+        self.grab_key = a.grab_ra_key
         self.found_key = False
         self.last_redirect = 0.0
         if self.grab_key:
@@ -255,11 +247,11 @@ class Browser(QMainWindow):
         self.go(a.url)
 
     def _set_hint(self):
-        from .padstyle import text_label as t
-        f = self.pad_family
-        self.hint.setText(f"Controller: left stick = pointer · {t(f, 'a')} click · right stick / D-pad scroll · "
-                          f"{t(f, 'lb')}/{t(f, 'rb')} back/forward · {t(f, 'y')} address bar · "
-                          f"{t(f, 'x')} supported files · {t(f, 'start')} close")
+        def t(action):
+            return text_label(self.pad_family, action)
+        self.hint.setText(f"Controller: left stick = pointer · {t('a')} click · right stick / D-pad scroll · "
+                          f"{t('lb')}/{t('rb')} back/forward · {t('y')} address bar · "
+                          f"{t('x')} supported files · {t('start')} close")
 
     # ------------------------------------------------------------ "sign in with password"
     _GRAB_JS = """(() => {
@@ -277,7 +269,6 @@ class Browser(QMainWindow):
         def got(raw):
             if self.found_key:
                 return
-            from .rakey import SETTINGS_URL, find_key, find_user
             try:
                 d = json.loads(raw or "{}")
             except ValueError:
@@ -298,19 +289,14 @@ class Browser(QMainWindow):
         self.view.page().runJavaScript(self._GRAB_JS, got)
 
     def _clipboard_key(self):
-        from .rakey import key_from_clipboard
         key = key_from_clipboard(QApplication.clipboard().text())
         if key and not self.found_key:
             self._found("", key)
 
     def _found(self, user, key):
         self.found_key = True
-        self.results.append({"status": "ra_key", "user": user, "key": key, "files": [],
-                             "message": "Found your Web API key - signing you in", "time": time.time()})
-        try:
-            self.report_path.write_text(json.dumps(self.results), encoding="utf-8")
-        except OSError:
-            pass
+        self._report({"status": "ra_key", "user": user, "key": key, "files": [],
+                      "message": "Found your Web API key - signing you in"})
         self.status.setText("✓ Found your Web API key - returning to RetroHome")
         QTimer.singleShot(1200, self.close)
 
@@ -352,10 +338,9 @@ class Browser(QMainWindow):
             self.downloads.pop(id(item), None)
             if state == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
                 self.status.setText(f"Unpacking {path.name}…")
-                self.jobs.put(path)
                 with self.active_lock:
                     self.active += 1
-                threading.Thread(target=self._install_worker, daemon=True).start()
+                threading.Thread(target=self._unpack, args=(path,), daemon=True).start()
             else:
                 self.status.setText(f"Download stopped: {path.name}")
             if not self.downloads:
@@ -363,26 +348,25 @@ class Browser(QMainWindow):
         item.receivedBytesChanged.connect(progress)
         item.isFinishedChanged.connect(finished)
 
-    def _install_worker(self):
-        try:
-            path = self.jobs.get_nowait()
-        except queue.Empty:
-            return
+    def _unpack(self, path):
         try:
             res = install(path, Path(self.args.rom_dir), self.args.folder)
         except InstallError as e:
             res = {"status": "error", "message": str(e), "files": [], "download": str(path)}
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             res = {"status": "error", "message": f"{path.name}: {e}", "files": [], "download": str(path)}
-        finally:
-            with self.active_lock:
-                self.active -= 1
-        res["time"] = time.time()
-        self.results.append(res)
-        try:
-            self.report_path.write_text(json.dumps(self.results), encoding="utf-8")
-        except OSError:
-            pass
+        self._report(res)           # before counting it as done: closing waits for the count, not the report
+        with self.active_lock:
+            self.active -= 1
+
+    def _report(self, res):
+        """Tell RetroHome about one more thing that happened (it reads the file while we run)."""
+        with self.report_lock:
+            self.results.append({**res, "time": time.time()})
+            tmp = self.report_path.with_suffix(".tmp")
+            with contextlib.suppress(OSError):
+                tmp.write_text(json.dumps(self.results), encoding="utf-8")
+                tmp.replace(self.report_path)
 
     # ------------------------------------------------------------ gamepad + status
     def tick(self):
@@ -415,7 +399,7 @@ class Browser(QMainWindow):
             speed = 1400 * dt * (1 + 1.5 * max(abs(mx), abs(my)))
             p = QCursor.pos()
             QCursor.setPos(p + QPoint(int(mx * abs(mx) * speed), int(my * abs(my) * speed)))
-        held = getattr(self.pad, "held", set())
+        held = self.pad.held
         sy = curve(ry) * 1600 * dt + (900 * dt if "down" in held else -900 * dt if "up" in held else 0)
         sx = curve(rx) * 1600 * dt
         if sx or sy:
@@ -433,20 +417,40 @@ class Browser(QMainWindow):
         if "y" in pressed:
             self.address.setFocus()
             self.address.selectAll()
-            if os.environ.get("SteamDeck") == "1" or os.environ.get("SteamGamepadUI"):
-                os.system("xdg-open steam://open/keyboard >/dev/null 2>&1 &")
+            self._steam_keyboard()
         if "start" in pressed or "guide" in pressed:
             self.close()
 
+    @staticmethod
+    def _steam_keyboard():
+        """On the Steam Deck, bring up Steam's on-screen keyboard."""
+        if os.environ.get("SteamDeck") != "1" and not os.environ.get("SteamGamepadUI"):
+            return
+        with contextlib.suppress(OSError):
+            subprocess.Popen(["xdg-open", "steam://open/keyboard"], env=system_env(), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def closeEvent(self, e):
-        # let any running unpack finish so the report is complete
-        deadline = time.time() + 120
-        if self.active:
+        now = time.time()
+        if self.downloads and (not self.warned_at or now - self.warned_at < 1.5):
+            # the first press only warns (RetroHome sees the same press and asks us to close as well)
+            self.warned_at = self.warned_at or now
+            self.status.setText("Still downloading! Close again to cancel the download")
+            self._busy("downloading")
+            e.ignore()
+            return
+        if self.active:             # let a running unpack finish, so no half-copied game is left behind
             self.status.setText("Finishing unpacking before closing…")
-        while self.active and time.time() < deadline:
+            self._busy("unpacking")
+        while self.active:
             QApplication.processEvents()
             time.sleep(0.05)
         super().closeEvent(e)
+
+    def _busy(self, what):
+        """Tell RetroHome why we aren't closing yet, so it doesn't end us."""
+        with contextlib.suppress(OSError):
+            self.report_path.with_suffix(".busy").write_text(what)
 
 
 def main():
@@ -465,12 +469,7 @@ def main():
     os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu-sandbox")
     app = QApplication(sys.argv[:1])
     app.setApplicationName("RetroHome Browser")
-    try:
-        from PyQt6.QtGui import QIcon
-        from .paths import resource
-        app.setWindowIcon(QIcon(str(resource("assets", "icon.png"))))
-    except Exception:  # noqa: BLE001
-        pass
+    app.setWindowIcon(QIcon(str(resource("assets", "icon.png"))))
     w = Browser(a)
     if a.fullscreen:
         scr = app.primaryScreen()

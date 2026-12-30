@@ -86,7 +86,7 @@ def group_discs(games: list) -> list:
             out.append(g)
             continue
         groups.setdefault((str(g.path.parent), base.lower(), g.path.suffix.lower()), []).append((n, g))
-    for (_, _, _), members in groups.items():
+    for members in groups.values():
         members.sort(key=lambda x: x[0])
         first = members[0][1]
         if len(members) > 1:
@@ -138,7 +138,7 @@ def _referenced_files(path: Path) -> set:
     refs = set()
     ext = path.suffix.lower()
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(path, encoding="utf-8", errors="ignore") as f:
             text = f.read(200_000)
     except OSError:
         return refs
@@ -207,7 +207,7 @@ def scan_system(rom_dir: Path, folder: str, max_depth: int = 3) -> list:
                         continue
                     target = _game_dir_target(p)
                     if target is not None:
-                        files.append((target, True if target == p else False, p))
+                        files.append((target, target == p, p))
                     elif depth < max_depth:
                         walk(p, depth + 1)
                     continue

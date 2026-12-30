@@ -1,11 +1,19 @@
 """Persistent settings (config.json): global settings plus per-user profiles.
 
 Keys in PROFILE_KEYS live inside the active user's profile; everything else is global.
+
+The file holds everyone's favourites, play time and sign-ins, so it's written to a temporary file
+first and a copy of the last good one is kept: if config.json ever turns out damaged (a power cut on
+the Deck, a full disk), RetroHome goes back to that copy instead of starting from nothing.
 """
+import copy
 import json
+import os
 import secrets
+import shutil
 import threading
 import time
+from pathlib import Path
 
 from .paths import config_dir
 
@@ -34,9 +42,9 @@ PROFILE_DEFAULTS = {
     "favourites": [],
     "history": {},                # game_id -> {"last": ts, "count": n, "playtime": seconds}
     "ra_snapshot": {},
-    "remote": {},
-    "disc_choice": {},
-    "fav_events": {},             # game_id -> [timestamp, is_favourite] (for syncing removals)            # game_id -> "all" or disc index                 # {"server", "username", "token", "user_id"} when signed in online
+    "remote": {},                 # {"server", "email", "username", "token", "user_id"} of a RetroHome account
+    "disc_choice": {},            # game_id -> "all" or disc index
+    "fav_events": {},             # game_id -> [timestamp, is_favourite] (for syncing removals)
     "online_prompted": False,     # asked once whether to create a RetroHome account
     "created": 0,
 }
@@ -48,16 +56,36 @@ COLORS = [[0, 112, 209], [214, 60, 90], [40, 170, 110], [230, 150, 30], [140, 80
 class Config:
     def __init__(self):
         self.path = config_dir() / "config.json"
+        self.backup = config_dir() / "config.backup.json"
+        self.recovered = False          # True when the settings file was damaged and the copy was used
         self._lock = threading.Lock()
-        self.data = dict(GLOBAL_DEFAULTS)
-        self.data["profiles"] = {}
-        if self.path.exists():
-            try:
-                with open(self.path, "r", encoding="utf-8") as f:
-                    self.data.update(json.load(f))
-            except (OSError, ValueError):
-                pass
+        self.data = {**copy.deepcopy(GLOBAL_DEFAULTS), "profiles": {}, **self._load()}
         self._migrate()
+
+    def _load(self) -> dict:
+        data = self._read(self.path)
+        if data is not None:
+            self._copy(self.path, self.backup)
+            return data
+        if self.path.exists():          # damaged: keep it aside, use the last good copy
+            self._copy(self.path, self.path.with_suffix(".damaged.json"))
+            self.recovered = True
+        return self._read(self.backup) or {}
+
+    @staticmethod
+    def _read(path: Path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    @staticmethod
+    def _copy(src: Path, dest: Path):
+        try:
+            shutil.copy2(src, dest)
+        except OSError:
+            pass
 
     def _migrate(self):
         """v1 kept user data at the top level; move it into a first profile."""
@@ -76,7 +104,7 @@ class Config:
         pid = self.data.get("active_profile")
         p = self.data.get("profiles", {}).get(pid)
         if p is None:
-            return dict(PROFILE_DEFAULTS)   # nobody signed in: read-only defaults
+            return copy.deepcopy(PROFILE_DEFAULTS)   # nobody signed in: read-only defaults
         return p
 
     def _src(self, k):
@@ -101,6 +129,9 @@ class Config:
             tmp = self.path.with_suffix(".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())        # really on the disk before it replaces the old one
+            tmp.chmod(0o600)                # it holds API keys: only this user can read it
             tmp.replace(self.path)
 
     # ------------------------------------------------------------ profiles
@@ -115,7 +146,7 @@ class Config:
 
     def new_profile(self, name: str, save=True) -> str:
         pid = "u" + secrets.token_hex(4)
-        p = json.loads(json.dumps(PROFILE_DEFAULTS))
+        p = copy.deepcopy(PROFILE_DEFAULTS)
         p["name"] = name.strip()[:24] or "Player"
         p["color"] = COLORS[len(self.profiles) % len(COLORS)]
         p["created"] = time.time()
@@ -168,8 +199,7 @@ class Config:
         return bool(p.get("ra_user") and p.get("ra_key"))
 
     @property
-    def emulation_dir(self):
-        from pathlib import Path
+    def emulation_dir(self) -> Path:
         if self.data.get("emulation_dir"):
             return Path(self.data["emulation_dir"])
         rd = self.data.get("rom_dir")

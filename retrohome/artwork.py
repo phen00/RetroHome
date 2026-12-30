@@ -7,8 +7,12 @@ Box art order:
   4. RetroAchievements box art (when the game is matched to RA)
 
 Screenshots (rotated behind the selected game):
-  local screenshots/titlescreens/fanart, libretro Named_Snaps + Named_Titles,
-  and RetroAchievements' in-game and title images.
+  local fanart if there is any, else screenshots: local ones, libretro's Named_Snaps and
+  RetroAchievements' in-game image. Title screens only when there's nothing else: they have the
+  game's name in them, and so does the home screen.
+
+Logos (the game's name in its own lettering, on nothing):
+  local marquees (what ES-DE and EmuDeck's scraper call them), else libretro's Named_Logos.
 """
 import html
 import json
@@ -24,6 +28,7 @@ from .paths import cache_dir
 THUMBS = "https://thumbnails.libretro.com"
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
 RETRY_AFTER = 3 * 86400
+PLAYING = ("lr0", "ra0")        # which cached screenshots show the game being played (see _fetch_shots)
 CACHE_VERSION = "2"     # bump to discard negative "not found" markers after matching fixes
 
 
@@ -63,6 +68,8 @@ class Artwork:
         self._migrate()
         self.state = {}                # game.id -> Path | None | "pending"
         self.shots = {}                # game.id -> [Path] | "pending"
+        self.logo_dir = cache_dir() / "logos"
+        self.logos = {}                # game.id -> Path | None | "pending"
         self._indexes = {}
         self._index_locks = {}
 
@@ -107,9 +114,38 @@ class Artwork:
                 p.unlink(missing_ok=True)
             except OSError:
                 pass
+        self._logo_path(game).with_suffix(".none").unlink(missing_ok=True)
         self.state.pop(game.id, None)
         self.shots.pop(game.id, None)
+        self.logos.pop(game.id, None)
         self.get(game)
+
+    # ------------------------------------------------------------ logos
+    def logo(self, game):
+        """The game's logo as a local path, or None (and start looking for it in the background)."""
+        if game.id in self.logos:
+            st = self.logos[game.id]
+            return st if isinstance(st, Path) else None
+        dest, neg = self._logo_path(game), self._logo_path(game).with_suffix(".none")
+        found = self._local(game, self._local_dirs(game, "marquees", "wheel")) or (dest if dest.exists() else None)
+        looked = neg.exists() and time.time() - neg.stat().st_mtime < RETRY_AFTER
+        self.logos[game.id] = found
+        if not found and not looked:
+            self.logos[game.id] = "pending"
+            self.tasks.submit(self._fetch_logo, game, dest, neg,
+                              callback=lambda p: self.logos.__setitem__(game.id, p),
+                              error=lambda e: self.logos.__setitem__(game.id, None))
+        return found
+
+    def _logo_path(self, game) -> Path:
+        return self.logo_dir / game.system.folder / (_safe(game.file_name) + ".png")
+
+    def _fetch_logo(self, game, dest, neg):
+        if self._libretro(game, "Named_Logos", dest):       # offline raises: then ask again next time
+            return dest
+        neg.parent.mkdir(parents=True, exist_ok=True)
+        neg.touch()
+        return None
 
     def _cache_path(self, game) -> Path:
         return self.dir / game.system.folder / (_safe(game.file_name) + ".png")
@@ -122,13 +158,12 @@ class Artwork:
                 self.rom_dir / f / "media" / "covers", self.rom_dir / f / "media" / "box2dfront",
                 self.rom_dir / f / "media" / "images", self.rom_dir / f / "images"]
 
-    def _local_shot_dirs(self, game):
+    def _local_dirs(self, game, *kinds):
+        """Where scrapers put that kind of picture for this game's console."""
         f = game.system.folder
-        out = []
-        for base in (self.emulation_dir / "tools" / "downloaded_media" / f,
-                     Path.home() / "ES-DE" / "downloaded_media" / f, self.rom_dir / f / "media"):
-            out += [base / "screenshots", base / "titlescreens", base / "fanart"]
-        return out
+        return [base / kind for base in (self.emulation_dir / "tools" / "downloaded_media" / f,
+                                         Path.home() / "ES-DE" / "downloaded_media" / f,
+                                         self.rom_dir / f / "media") for kind in kinds]
 
     def _local(self, game, folders, many=False):
         names = [game.file_name, *game.alt_names]
@@ -186,10 +221,17 @@ class Artwork:
             return st
         if st == "pending":
             return []
-        local = self._local(game, self._local_shot_dirs(game), many=True)
+        fanart = self._local(game, self._local_dirs(game, "fanart"), many=True)
+        if fanart:
+            self.shots[game.id] = fanart
+            return fanart
         folder = self.shot_dir / game.system.folder
-        cached = sorted(folder.glob(_safe(game.file_name) + "__*.png")) if folder.is_dir() else []
-        have = local + cached
+        # not glob(): names have [brackets] in them
+        prefix = _safe(game.file_name) + "__"
+        cached = sorted(p for p in folder.iterdir() if p.name.startswith(prefix)) if folder.is_dir() else []
+        have = (self._local(game, self._local_dirs(game, "screenshots"), many=True)
+                + [p for p in cached if p.stem[len(prefix):] in PLAYING]) or \
+            self._local(game, self._local_dirs(game, "titlescreens"), many=True) + cached
         if have or (folder / (_safe(game.file_name) + ".none")).exists():
             self.shots[game.id] = have
             return have
@@ -217,7 +259,7 @@ class Artwork:
         if not out:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / (base + ".none")).touch()
-        return out
+        return [p for p in out if p.stem.rpartition("__")[2] in PLAYING] or out
 
     # ------------------------------------------------------------ libretro index
     @staticmethod

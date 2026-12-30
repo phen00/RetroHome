@@ -49,5 +49,11 @@ def play(big, n, col):
     gfx.draw.polygon(big, col, [(n * 0.08, 0), (n * 0.08, n), (n * 0.96, n / 2)])
 
 
+def clock(big, n, col):
+    gfx.draw.circle(big, col, (n / 2, n / 2), n * 0.46)
+    for hand in ((0.45, 0.2, 0.1, 0.37), (0.45, 0.47, 0.28, 0.1)):         # cut out of the face
+        gfx.draw.rect(big, (0, 0, 0, 0), [n * v for v in hand])
+
+
 def draw(s, icon, center, size, color):
     gfx.sprite(s, ("icon", icon.__name__, color), center, size, lambda big, n: icon(big, n, color))

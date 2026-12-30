@@ -24,7 +24,7 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     assert d.screen == "LibraryGrid"
     d.press("right", "down", "x", "rb", "lb", "b", "start")
     assert d.screen == "QuickMenu"
-    d.press("up", "down", "b", "down", "a")
+    d.press("up", "down", "b", "down", "down", "a")
     assert d.screen == "Tracker"
     d.press("rb", "down", "rb", "rb", "b", "right", "a")
     assert d.screen == "NewSetsScreen"
@@ -33,7 +33,7 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     d.settle()
     for _ in range(4):
         d.press("rb", "down", "up")
-    d.press("b", "up", "up", "right", "a", "a")
+    d.press("b", "up", "up", "up", "right", "a", "a")
     assert d.screen == "ConsoleList"
     d.settle()
     d.press("right", "left", "a")
@@ -51,20 +51,72 @@ def test_top_bar(make_app, roms):
     d.press("right", "a")                           # past the last console: your profile
     assert d.screen == "Profile"
     d.press("b")
-    for steps, screen in ((1, "LibraryGrid"), (2, "ConsoleList"), (4, "Settings")):
-        home.focus, home.bar_i = "tabs", 0
-        d.press("up", *["right"] * steps, "a")
-        assert d.screen == screen
-        d.press("b")
-    home.focus = "bar"
-    d.press("down", "down")
+    home.focus, home.bar_i = "tabs", 0
+    d.press("up", "right", "right", "a")
+    assert d.screen == "Settings"
+    d.press("b", "left", "left", "left")
+    assert home.focus == "tabs"                     # and back to the consoles
+    d.press("down", "select")
+    assert d.screen == "LibraryGrid"
+
+
+def test_down_goes_into_the_games_page(make_app, roms, monkeypatch):
+    d = make_app(roms)
+    home, app = d.app.top, d.app
+    played = []
+    monkeypatch.setattr(app, "launch", lambda g, disc_path=None: played.append(g))
+    game = home.cur_game()
+    d.press("a")                                    # on the tile
+    d.press("down", "a")                            # on Play
+    assert home.focus == "game" and played == [game, game]
+    d.press("right", "a")
+    assert app.config.is_fav(game.id)
+    d.press("right", "a")
+    assert d.screen == "Achievements"
+    d.press("b", "down")
+    assert home.focus == "cards"
+    d.press("up", "up")
     assert home.focus == "row"
+    home.idx = len(home.games)                      # the library tile has no buttons
+    d.press("down")
+    assert home.focus == "cards"
+
+
+def test_game_logo(make_app, roms, web, monkeypatch):
+    """Its own logo when there is one, and only if it can be read over the art."""
+    import pygame
+
+    from retrohome.ui.screens import home_panels
+    pygame.display.init()
+    pygame.display.set_mode((64, 64))
+    logo = pygame.Surface((200, 80), pygame.SRCALPHA)
+    pygame.draw.rect(logo, (240, 200, 90), (50, 20, 100, 40))
+    assert home_panels._trim_logo(logo).get_width() == pytest.approx(home_panels.LOGO[1] * 100 / 40, abs=2)
+    pygame.draw.rect(logo, (5, 5, 5), (50, 20, 100, 40))
+    assert home_panels._trim_logo(logo).get_width() <= 1            # black letters
+    logo.fill((90, 90, 90))
+    assert home_panels._trim_logo(logo).get_width() <= 1            # not see-through: a photo
+    d = make_app(roms)
+    game, art = d.app.top.cur_game(), d.app.artwork
+    folder = roms.parent / "tools" / "downloaded_media" / game.system.folder / "marquees"
+    folder.mkdir(parents=True)
+    (folder / f"{game.file_name}.png").write_bytes(b"x")
+    art.logos.clear()
+    assert art.logo(game).parent == folder
+
+
+def test_backgrounds_show_the_game_not_its_title_screen(make_app, roms):
+    d = make_app(roms)
+    d.settle(secs=2)
+    game, art = d.app.top.cur_game(), d.app.artwork
+    d.settle(until=lambda: art.screenshots(game))
+    assert all(p.stem.endswith(("__lr0", "__ra0")) for p in art.screenshots(game))
 
 
 def test_search_from_the_top_bar(make_app, roms):
     d = make_app(roms)
     home = d.app.top
-    home.focus, home.bar_i = "bar", 3
+    home.focus, home.bar_i = "bar", 1
     d.press("a")
     d.settle(until=lambda: d.screen == "Keyboard")
     d.press("select", "b")
@@ -151,7 +203,7 @@ def test_touch(make_app, roms, monkeypatch, size):
         return round(x * gfx.K), round(y * gfx.K)
     d.step()
     d.settle()
-    second = at(420, home.shelf_y - 40)             # part of the second box
+    second = at(*dict(home._tiles())[1].center)
     tap(d, second)
     assert home.idx == 1 and not played             # first tap selects...
     tap(d, second)
@@ -390,7 +442,7 @@ def test_pin(make_app, roms):
 
 def test_sign_in_to_retroachievements(make_app, roms, web):
     d = make_app(roms, signed_in=False)
-    d.press("down", "a")
+    d.press("down", "down", "a")
     assert d.screen == "RASetup"
     top = d.app.top
     top.user, top.key = "Sam", "k" * 32
@@ -403,7 +455,7 @@ def test_wrong_key_is_explained(make_app, roms, web):
     from retrohome.net import HttpError
     d = make_app(roms, signed_in=False)
     web.fail["API_GetUserProfile"] = HttpError(401)
-    d.press("down", "a")
+    d.press("down", "down", "a")
     top = d.app.top
     top.user, top.key = "Sam", "bad"
     top._verify()

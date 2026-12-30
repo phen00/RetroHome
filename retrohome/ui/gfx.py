@@ -63,7 +63,7 @@ def set_room(color, fixed_accent):
 
 def vivid(surf):
     """A picture's strongest colour (an average would be mud)."""
-    tiny = pygame.transform.smoothscale(_real(surf).convert_alpha(), (8, 8))
+    tiny = _smooth(_real(surf).convert_alpha(), (8, 8))
     best, score = DEFAULT_ROOM, 0.12
     for x in range(8):
         for y in range(8):
@@ -503,9 +503,15 @@ def round_corners(surf, radius):
     return Layer(out, k)
 
 
+def _smooth(real, size):
+    """smoothscale() reads past the end of a picture one pixel wide or high, which can crash."""
+    thin = min(real.get_size()) < 2
+    return (pygame.transform.scale if thin else pygame.transform.smoothscale)(real, size)
+
+
 def scale_to(surf, size):
     """Any image (raw or Layer) scaled to a logical size."""
-    return Layer(pygame.transform.smoothscale(_real(surf), (max(1, round(size[0] * K)), max(1, round(size[1] * K)))), K)
+    return Layer(_smooth(_real(surf), (max(1, round(size[0] * K)), max(1, round(size[1] * K)))), K)
 
 
 def grayscale(surf):
@@ -550,17 +556,17 @@ def redraw(surf, size):
         real = real.convert_alpha() if real.get_flags() & pygame.SRCALPHA else real.convert()
         while real.get_width() * 1.3 < tw and real.get_width() < 1600:
             real = pygame.transform.scale2x(real)
-    return Layer(pygame.transform.smoothscale(real, (tw, th)), K)
+    return Layer(_smooth(real, (tw, th)), K)
 
 
 def fade_left(surf, solid):
     """The same picture, coming up out of nothing from its left edge; `solid` (0-1) is where it's all there."""
     out = _real(surf).convert_alpha()
     n = 64
-    mask = pygame.Surface((n, 1), pygame.SRCALPHA)
+    mask = pygame.Surface((n, 4), pygame.SRCALPHA)
     for x in range(n):
         t = min(1.0, x / (n - 1) / solid)
-        mask.set_at((x, 0), (255, 255, 255, round(255 * t * t * (3 - 2 * t))))
+        mask.fill((255, 255, 255, round(255 * t * t * (3 - 2 * t))), (x, 0, 1, 4))
     out.blit(pygame.transform.smoothscale(mask, out.get_size()), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     return Layer(out, surf.k if isinstance(surf, Layer) else K)
 

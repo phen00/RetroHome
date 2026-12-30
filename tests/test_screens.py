@@ -435,6 +435,27 @@ def test_type_and_icons_are_all_there(make_app, roms):
         assert None not in gfx._font_for(ch, 20, False).metrics(ch), ch
 
 
+def test_thin_pictures_are_never_scaled_smoothly(make_app, roms, monkeypatch):
+    """pygame's smoothscale reads past the end of a picture one pixel wide or high: on Windows that crashed."""
+    import pygame
+
+    from retrohome.ui import gfx
+    make_app(roms)
+    real = pygame.transform.smoothscale
+
+    def checked(surf, size, *more):
+        assert min(surf.get_size()) > 1
+        return real(surf, size, *more)
+    monkeypatch.setattr(pygame.transform, "smoothscale", checked)
+    for size in ((1, 1), (300, 1), (1, 200), (256, 224)):
+        im = pygame.Surface(size)
+        im.fill((200, 80, 20))
+        for out in (gfx.pixels(im, 200, 100), gfx.cover(im, 90, 90), gfx.ambient(im, 200, 120)):
+            assert out.get_width() in (90, 200)
+        gfx.fade_left(gfx.scale_to(im, (120, 80)), 0.6)
+        gfx.vivid(im)
+
+
 def test_tiles_are_filled_with_art(make_app, roms, tmp_path):
     """Nearly square boxes are cropped; long ones make way for the game's square icon."""
     import pygame

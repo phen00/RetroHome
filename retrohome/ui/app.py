@@ -63,6 +63,16 @@ FADE = 0.16                 # seconds one screen takes to give way to another
 SYNCED = ("favourites", "history", "fav_events")        # what a RetroHome account keeps in sync
 
 
+def window_handle() -> int:
+    """The system's number for RetroHome's window, 0 without one. Not from pygame.display.get_wm_info(): on
+    Linux that reads memory nobody filled in, and crashes when it happens to be zero (pygame-ce 2.5)."""
+    from pygame._sdl2.video import Window
+    try:
+        return Window.from_display_module().handle or 0
+    except (pygame.error, AttributeError):
+        return 0
+
+
 class Playing(Screen):
     """Shown behind the emulator while a game runs."""
 
@@ -213,6 +223,7 @@ class App:
         self._next_quiet_frame = 0.0    # while playing, the picture is redrawn once a second
         self.show_until = 0.0           # Game Mode: draw the "Now playing" screen until then
         self._hidden = False            # the window is out of the emulator's way
+        self._next_size_check = 0.0
         self._bad_frames = 0            # in a row that couldn't be drawn
 
         self.online = None              # OnlineClient of the signed-in RetroHome account, if any
@@ -255,21 +266,33 @@ class App:
         if gfx.set_view(k, lw, lh):
             self.images.clear_scaled()
         self.canvas = gfx.Layer(self.display.subsurface(((rw - cw) // 2, (rh - ch) // 2, cw, ch)), k)
-        self._memory = self._window_memory()
+        self._memory = self.display._pixels_address, self.display.get_size()
         self._leaving = None
         self._offset = ((rw - cw) // 2, (rh - ch) // 2)     # canvas position in the window
-
-    def _window_memory(self):
-        """Which memory the window's picture is in, and its size."""
-        d = pygame.display.get_surface()
-        return (d._pixels_address, d.get_size()) if d else None
 
     def _check_canvas(self):
         """SDL gives the window new memory whenever it's resized, or hidden and shown, and frees the old.
         The canvas is a view of that memory: drawing on an old one crashes RetroHome sooner or later. In
-        Game Mode this happens while a game runs, so look before every use."""
-        if self._memory != self._window_memory():
+        Game Mode this happens while a game runs, so look before every use.
+
+        pygame either puts the new memory into the surface we have, or hands out a new surface and leaves
+        ours with memory that's gone, even if the new one is at the same address: both have to be looked at."""
+        d = pygame.display.get_surface()
+        if d is not self.display or self._memory != (d._pixels_address, d.get_size()):
             self._layout()
+
+    def _watch_size(self):
+        """In Game Mode the window has the size it is given. SDL thinks a full-screen window that comes back
+        fills the screen, and would draw a menu that's partly out of sight."""
+        if self.t < self._next_size_check or self._hidden or not in_gaming_mode():
+            return
+        self._next_size_check = self.t + 0.5
+        self._check_canvas()
+        x, win = ingame.keys(), window_handle()
+        real = x.size(win) if win and hasattr(x, "announce_size") else None
+        if real and min(real) > 100 and real != self.window_size():
+            print("Window is", real, "and not", self.window_size(), flush=True)
+            x.announce_size(win, real)
 
     def window_size(self):
         return tuple(self.display.get_size())
@@ -335,7 +358,7 @@ class App:
             win.show()
             if IS_WINDOWS:
                 import ctypes
-                hwnd = ctypes.c_void_p(pygame.display.get_wm_info()["window"])
+                hwnd = ctypes.c_void_p(window_handle())
                 user32 = ctypes.windll.user32
                 user32.keybd_event(0x12, 0, 0, 0)
                 user32.keybd_event(0x12, 0, 2, 0)
@@ -346,6 +369,7 @@ class App:
             traceback.print_exc()
         self._hidden = False
         self.show_until, self._next_quiet_frame = self.t + 3, 0.0
+        self._next_size_check = 0.0
 
     def step_back(self):
         """Get out of the way, so the emulator's window is the one on screen again."""
@@ -656,6 +680,7 @@ class App:
         self.tasks.pump()
         for e in pygame.event.get():
             self._guard(self.handle_event, e)
+        self._guard(self._watch_size)
         self._watch_friends()
         self._watch_updates()
         self._show_news()
@@ -724,6 +749,8 @@ class App:
                 return
         if self.playing:
             press = self.input.pressed(e)
+            if press and press[1] and press[0] in ("ls", "rs", "guide"):
+                print("Pressed:", press[0], flush=True)         # for when the menu won't open
             combo = press and self.playing.combos.change(*press)
             if combo:
                 self.playing.on_combo(combo)

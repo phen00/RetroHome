@@ -274,6 +274,15 @@ class P:
 s = ingame.Session(P, "", None)
 s.window = win
 shown.append(s.window_gone())
+size = k.size(win)
+x.XSelectInput(d, ctypes.c_ulong(win), ctypes.c_long(1 << 17)); x.XSync(d, 1)
+k.announce_size(win, (640, 400))
+told = []
+while x.XPending(d):
+    e = (ingame._Configured * 4)()
+    x.XNextEvent(d, e)
+    told.append((e[0].type, e[0].width, e[0].height))
+print(size, told)
 x.XDestroyWindow(d, ctypes.c_ulong(win)); x.XSync(d, 0)
 shown += [k.visible(win), s.window_gone()]
 print(shown)
@@ -288,6 +297,34 @@ def test_windows_that_come_and_go():
         pytest.skip("no X here")
     assert "X error 3" in out.stdout and "still here" in out.stdout, out.stderr
     assert "[False, True, False, False, True]" in out.stdout
+    assert "(300, 200) [(22, 640, 401), (22, 640, 400)]" in out.stdout, out.stdout
+
+
+def test_the_window_is_not_as_big_as_sdl_thinks(make_app, roms, monkeypatch):
+    from retrohome.ui import app as app_mod
+    app = make_app(roms).app
+    told, real = [], [(640, 400)]
+
+    class Keys:
+        def size(self, win):
+            return real[0]
+
+        def announce_size(self, win, size):
+            told.append(size)
+    monkeypatch.setattr(ingame, "keys", Keys)
+    monkeypatch.setattr(app_mod, "window_handle", lambda: 5)
+
+    def look():
+        app._next_size_check = 0
+        app._watch_size()
+        return len(told)
+    assert look() == 0                                      # only in Game Mode
+    monkeypatch.setattr(app_mod, "in_gaming_mode", lambda: True)
+    assert look() == 1 and told == [(640, 400)]
+    real[0] = app.window_size()
+    assert look() == 1
+    real[0] = None                                          # the window is gone
+    assert look() == 1
 
 
 def test_combos_on_a_pad_without_a_layout(make_app, roms):

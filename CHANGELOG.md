@@ -3,7 +3,7 @@
 ## 1.4.3 — 2026-12-30
 **Steam Deck Game Mode**
 - Fixed RetroHome crashing to the Steam library when a game starts
-- Fixed the in-game menu (left stick + right stick) not opening
+- Fixed the in-game menu (left stick + right stick) not showing, or showing at the wrong size
 - RetroHome no longer covers the game that is starting when the screen size changes
 - The Steam library no longer shows for a moment when you close a game after using the in-game menu
 - RetroHome now writes a log you can send if something goes wrong

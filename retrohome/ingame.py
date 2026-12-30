@@ -150,6 +150,14 @@ class _Attributes(ctypes.Structure):
                 ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int)]
 
 
+class _Configured(ctypes.Structure):
+    """Xlib's XConfigureEvent."""
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("event", ctypes.c_ulong), ("window", ctypes.c_ulong),
+                *((n, ctypes.c_int) for n in ("x", "y", "width", "height", "border")),
+                ("above", ctypes.c_ulong), ("override", ctypes.c_int)]
+
+
 class _XKeys:
     """Key presses through X11's XTEST, which is what every emulator window sits on in Gaming Mode."""
     NAMES = {"Ctrl": "Control_L", "Shift": "Shift_L", "Alt": "Alt_L"}
@@ -197,11 +205,31 @@ class _XKeys:
         self.x.XGetInputFocus(ctypes.c_void_p(self.display), ctypes.byref(win), ctypes.byref(revert))
         return win.value if win.value > 1 and win.value != self.root else 0
 
-    def visible(self, win) -> bool:
-        """Is this window still there and shown?"""
+    def _look_up(self, win):
+        """What X knows about a window, or None if it's gone."""
         with self.careful() as (x, d):
             about = (_Attributes * 2)()                 # twice: there are a few more fields after ours
-            return bool(x.XGetWindowAttributes(d, ctypes.c_ulong(win), about)) and about[0].map_state != 0
+            return about[0] if x.XGetWindowAttributes(d, ctypes.c_ulong(win), about) else None
+
+    def visible(self, win) -> bool:
+        """Is this window still there and shown?"""
+        about = self._look_up(win)
+        return about is not None and about.map_state != 0
+
+    def size(self, win):
+        """(width, height), or None if it's gone."""
+        about = self._look_up(win)
+        return (about.width, about.height) if about is not None else None
+
+    def announce_size(self, win, size):
+        """Tell the program that owns the window how big it is, as if it had just been resized. It takes a
+        change to be noticed, so there's a wrong size first."""
+        w, h = size
+        with self.careful() as (x, d):
+            for tall in (h + 1, h):
+                e = (_Configured * 4)()                 # an XEvent has room for all kinds
+                e[0] = _Configured(22, 0, 1, d, win, win, 0, 0, w, tall, 0, 0, 0)       # 22 = ConfigureNotify
+                x.XSendEvent(d, ctypes.c_ulong(win), 0, ctypes.c_long(1 << 17), ctypes.byref(e))
 
     def focus(self, win):
         with self.careful() as (x, d):

@@ -285,7 +285,7 @@ def test_the_window_changes_size(make_app, roms, monkeypatch):
 
     def on_the_window():
         window, view = pygame.display.get_surface(), app.canvas.real
-        assert view.get_abs_parent() is window or view.get_abs_parent()._pixels_address == window._pixels_address
+        assert view.get_abs_parent() is window
         assert view.get_size() == window.get_size() and app._memory == (window._pixels_address, window.get_size())
     for size in ((1920, 1080), (1280, 800), (640, 400), (1280, 800)):
         pygame.display.set_mode(size)                   # behind RetroHome's back
@@ -300,6 +300,19 @@ def test_the_window_changes_size(make_app, roms, monkeypatch):
     d.app.push(app.top)                                 # the fade between screens looks at it, too
     d.app.pop()
     on_the_window()
+
+
+def test_a_new_surface_at_the_same_address(make_app, roms, monkeypatch):
+    """After hiding and showing the window, pygame can hand out a new surface whose memory happens to be where
+    the old one was. The old surface is no good then, though nothing about it looks different."""
+    import pygame
+    app = make_app(roms).app
+    old = app.display
+    new = old.subsurface(old.get_rect())
+    assert new._pixels_address == old._pixels_address and new.get_size() == old.get_size()
+    monkeypatch.setattr(pygame.display, "get_surface", lambda: new)
+    app._check_canvas()
+    assert app.display is new and app.canvas.real.get_parent() is new
 
 
 def test_a_frame_that_cannot_be_drawn(make_app, roms, monkeypatch):

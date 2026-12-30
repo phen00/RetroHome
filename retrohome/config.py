@@ -36,7 +36,7 @@ GLOBAL_DEFAULTS = {
     "menu_sounds": True,
     "animations": True,           # glides, fades and the start-up screen
     "achievement_popups": True,   # RetroHome's own pop-up over the game when you earn one
-    "popup_sound": "crown",       # popup.SOUNDS; "" is silent
+    "popup_sound": "pulse",       # popup.SOUNDS; "" is silent
     "combos": {},                 # in-game button combos that differ from ingame.DEFAULT_COMBOS
     "nintendo_letters": False,    # True: A on a Nintendo game is the button that says A
     "browser_mode": {},           # browser graphics setup that works, per session ("gaming" / "desktop")

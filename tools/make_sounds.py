@@ -131,7 +131,69 @@ def sparkle(mix, notes, at, spread, gain, count=14):
         mix.add(glass(hz(n), 0.5, 0.5), when, gain * (1 - i / count) ** 1.2, room=0.9)
 
 
+def bubble(low, high, length=0.2):
+    """A round pop: a pure tone that jumps up in pitch as it goes."""
+    t = secs(length)
+    f = low + (high - low) * (1 - np.exp(-t * 42))
+    tone = np.sin(2 * np.pi * np.cumsum(f) / RATE)
+    return (tone + 0.22 * tone ** 3) * shape(len(t), 0.004, length * 0.75)
+
+
+def soft(freq, length, attack=0.006, warmth=0.45, decay=None):
+    """A smooth, almost pure tone that is wide and gently moving: the polished sound of a menu."""
+    t, out = secs(length), np.zeros((int(RATE * length), 2))
+    for ch, side in enumerate((-1, 1)):
+        f = freq * 2 ** (side * 4 / 1200)
+        ph = 2 * np.pi * f * t + 0.12 * np.sin(2 * np.pi * 4.6 * t + side)
+        touch = np.exp(-t * 14)
+        out[:, ch] = (np.sin(ph) + warmth * np.sin(2 * ph) * (0.35 + 0.65 * touch) + 0.2 * np.sin(3 * ph) * touch
+                      + 0.10 * np.sin(6 * ph) * np.exp(-t * 30))
+    return out * shape(len(t), attack, decay or length * 0.8)[:, None]
+
+
 # ---------------------------------------------------------------- the sounds
+# In the pop-up the circle appears at 0 s and starts to stretch into the bar at 0.32 s: hits land there.
+CIRCLE, BAR = 0.03, 0.32
+
+
+def pulse(rare):
+    """Pop as the circle appears, then a clean two-step lift as the bar opens."""
+    m = Mix(2.3 if rare else 1.8)
+    m.add(bubble(150, 330), CIRCLE, 1.0, room=0.14)
+    m.add(impact(62, 0.3), CIRCLE, 0.55, room=0.05)
+    m.add(whoosh(0.2) * 0.8, BAR - 0.17, 0.35, room=0.5)
+    m.add(impact(70, 0.35), BAR, 0.5, room=0.06)
+    for at, notes in ((BAR, (("F4", 0.4), ("C5", 0.62), ("F5", 0.42))),
+                      (BAR + 0.135, (("A4", 0.4), ("G5", 0.75), ("C6", 0.42), ("F4", 0.3)))):
+        last = at > BAR
+        for note, g in notes:
+            m.add(soft(hz(note), 1.3 if last else 0.32, decay=0.75 if last else 0.2), at, g * 0.8, room=0.32)
+    m.add(glass(hz("G6"), 0.9, 0.5), BAR + 0.135, 0.16, room=0.7)
+    if rare:
+        for i, n in enumerate(("C6", "G6", "A6")):
+            m.add(soft(hz(n), 1.1, decay=0.6), BAR + 0.31 + i * 0.09, 0.42, (i - 1) * 0.5, 0.6)
+            m.add(glass(hz(n), 0.9, 0.6), BAR + 0.31 + i * 0.09, 0.14, (1 - i) * 0.5, 0.8)
+    return m.master(0.9, 0.84)
+
+
+def glow(rare):
+    """One warm chord that swells open with the bar, with a single bright drop on top."""
+    m = Mix(2.6 if rare else 2.1)
+    m.add(bubble(220, 520, 0.16), CIRCLE, 0.8, room=0.2)
+    m.add(impact(48, 0.6), BAR, 0.75, room=0.08)
+    chord = (("A#2", 0.55), ("F3", 0.42), ("D4", 0.46), ("A4", 0.44), ("C5", 0.36), ("F5", 0.34))
+    for i, (note, g) in enumerate(chord):
+        m.add(soft(hz(note), 1.7, 0.02 + 0.012 * i, 0.55, 1.05), BAR + 0.012 * i, g * 0.85, (i % 2 * 2 - 1) * 0.25, 0.4)
+    m.add(horn(hz("D4"), 1.2, 0.05, 1500, 0.7), BAR, 0.16, room=0.5)
+    m.add(bubble(900, 1396.9, 0.12), BAR + 0.17, 0.2, room=0.5)
+    m.add(glass(hz("F6"), 1.2, 0.7), BAR + 0.19, 0.36, room=0.7)
+    if rare:
+        for i, n in enumerate(("A6", "C7", "F7")):
+            m.add(glass(hz(n), 1.1, 0.6), BAR + 0.38 + i * 0.1, 0.24, (-1) ** i * 0.6, 0.9)
+        m.add(soft(hz("A5"), 1.3, 0.05, decay=0.8), BAR + 0.38, 0.35, room=0.5)
+    return m.master(1.2, 0.84)
+
+
 def crown(rare):
     """A tiny fanfare: two quick steps up, then the whole band lands on a wide major chord."""
     m = Mix(3.2 if rare else 2.7)
@@ -149,30 +211,6 @@ def crown(rare):
             m.add(glass(hz(n), 1.4, 1.2), hit + 0.2 + i * 0.075, 0.42, (-1) ** i * 0.5, 0.8)
     sparkle(m, ("D7", "A6", "F#6", "E7"), hit + (0.5 if rare else 0.1), 1.1, 0.13 if rare else 0.07)
     return m.master(1.7)
-
-
-def ascend(rare):
-    """A deep breath, a run of glass up the scale, and a bright open chord at the top."""
-    m = Mix(3.3 if rare else 2.8)
-    m.add(impact(44, 0.7), 0.0, 1.0, room=0.15)
-    m.add(horn(hz("E3"), 2.0, 0.05, 1500, 1.4), 0.0, 0.45, room=0.5)
-    m.add(horn(hz("B3"), 2.0, 0.05, 1700, 1.4), 0.0, 0.36, room=0.5)
-    run = ("E4", "B4", "E5", "F#5", "G#5", "B5")
-    at = 0.05
-    for i, n in enumerate(run):
-        m.add(glass(hz(n), 0.9, 0.9), at, 0.42 + 0.05 * i, (i / 5 * 2 - 1) * 0.55, 0.5)
-        at += 0.062
-    m.add(whoosh(0.3), at - 0.3, 0.7)
-    m.add(impact(82, 0.4), at, 0.7, room=0.2)
-    for note, g in (("E4", 0.42), ("B4", 0.42), ("G#4", 0.42), ("F#5", 0.3), ("E5", 0.45)):
-        m.add(horn(hz(note), 1.7, 0.012, 4800, 1.2), at, g * 0.6, room=0.6)
-    for note, g in (("E6", 0.62), ("B5", 0.4), ("G#5", 0.36), ("E5", 0.36)):
-        m.add(glass(hz(note), 2.0, 1.1), at, g * 0.7, room=0.75)
-    if rare:
-        for i, n in enumerate(("B6", "G#6", "E7")):
-            m.add(glass(hz(n), 1.4), at + 0.24 + i * 0.11, 0.34, (-1) ** i * 0.6, 0.9)
-    sparkle(m, ("E7", "B6", "G#6", "F#7"), at + 0.12, 1.2, 0.15 if rare else 0.09, 18)
-    return m.master(2.0)
 
 
 def spark(rare):
@@ -201,7 +239,7 @@ def spark(rare):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for make in (crown, ascend, spark):
+    for make in (pulse, glow, crown, spark):
         for rare in (False, True):
             pcm = (make(rare) * 32767).astype("<i2").tobytes()
             path = OUT / f"{make.__name__}{'-rare' if rare else ''}.ogg"

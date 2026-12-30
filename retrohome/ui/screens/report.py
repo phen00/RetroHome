@@ -71,7 +71,6 @@ class Report(Screen):
         self.xp_after = ra.prog.xp if ra.prog else (self.s["xp"] or 0) + ach_xp
         self.xp_before = self.s["xp"] if self.s["xp"] is not None else max(0, self.xp_after - ach_xp)
         self.xp_before = min(self.xp_before, self.xp_after)
-        self.points = sum(int(a.get("Points") or 0) for a, _, _ in self.gained)
         self.tally = tally(prog) if prog else Tally()
         award = self.tally.award
         old_rank = AWARD_INFO.get(self.s["award"], {"rank": 0})["rank"]
@@ -131,11 +130,11 @@ class Report(Screen):
         blurred_art(self.app, s, g)
         gfx.dim(s, (4, 8, 20, 215))
         s.blit(tile_surface(self.app, g, 96, 14), (60, 40))
-        gfx.blit_text(s, "SESSION COMPLETE", (176, 44), 16, gfx.ACCENT_HI, True)
+        gfx.blit_text(s, "Session complete", (176, 42), 17, gfx.accent, True)
         gfx.blit_text(s, g.display_title, (176, 66), 36, gfx.TEXT, True, max_w=gfx.W - 240)
         mins = max(1, int(self.seconds // 60)) if self.seconds >= 30 else 0
         played = f"Played {mins} min" if mins else "Played under a minute"
-        gfx.blit_text(s, f"{played}  ·  {g.system.name}", (176, 112), 18, gfx.TEXT_DIM)
+        gfx.blit_text(s, f"{played}, {g.system.name}", (176, 112), 18, gfx.TEXT_DIM)
         if not self.ready:
             dots = "." * (1 + int(self.app.t * 2) % 3)
             gfx.blit_text(s, f"Checking RetroAchievements{dots}", (gfx.W // 2, gfx.H // 2), 24, gfx.TEXT_DIM,
@@ -156,7 +155,8 @@ class Report(Screen):
         x, y = 60, 172
         w = self._columns()[0]
         n = len(self.gained)
-        gfx.blit_text(s, f"Achievements unlocked ({n})" if n else "Achievements unlocked", (x, y), 20, gfx.TEXT, True)
+        gfx.blit_text(s, f"{n} achievement{'s' if n != 1 else ''} unlocked" if n else "Achievements", (x, y), 20,
+                      gfx.TEXT, True)
         y += 38
         if not n:
             gfx.blit_text(s, "Nothing new this session - next time!", (x, y + 6), 18, gfx.TEXT_FAINT)
@@ -166,14 +166,12 @@ class Report(Screen):
             if appear <= 0:
                 break
             off = int(40 * (1 - min(1, appear)))
-            r = (x + off, y, w, 58)
-            gfx.rrect(s, (255, 255, 255, 22), r, 12)
             img = badge(self.app, a.get("BadgeName", "00000"), 46)
             draw_icon_slot(s, (x + off + 6, y + 6, 46, 46), img, 6)
             gfx.blit_text(s, a.get("Title", ""), (x + off + 64, y + 8), 18, gfx.TEXT, True, max_w=w - 200)
             gfx.blit_text(s, a.get("Description", ""), (x + off + 64, y + 32), 14, gfx.TEXT_DIM, max_w=w - 200)
-            gfx.blit_text(s, f"+{fmt_int(xp)} XP", (x + off + w - 14, y + 8), 17, gfx.GOLD, True, anchor="topright")
-            gfx.blit_text(s, f"{a.get('Points', 0)} pts" + (" · HC" if hc else ""), (x + off + w - 14, y + 32), 14,
+            gfx.blit_text(s, f"+{fmt_int(xp)} XP", (x + off + w - 14, y + 8), 17, gfx.TEXT, True, anchor="topright")
+            gfx.blit_text(s, "hardcore" if hc else "", (x + off + w - 14, y + 32), 14,
                           gfx.TEXT_DIM, anchor="topright")
             y += 66
         if n > MAX_ROWS and self.t > 0.4 + MAX_ROWS * REVEAL_EVERY:
@@ -182,25 +180,22 @@ class Report(Screen):
     def _draw_stats(self, s):
         _, x, w = self._columns()
         y = 172
-        rows = [("Achievement points", f"+{self.points}"),
-                ("XP from achievements", f"+{fmt_int(sum(x for _, x, _ in self.gained))}")]
+        rows = [("XP earned", f"+{fmt_int(sum(x for _, x, _ in self.gained))}")]
         if self.bonus_xp:
             rows.append(("Award bonus XP", f"+{fmt_int(self.bonus_xp)}"))
         for label, val in rows:
-            gfx.rrect(s, (255, 255, 255, 18), (x, y, w, 50), 12)
             gfx.blit_text(s, label, (x + 18, y + 25), 17, gfx.TEXT_DIM, anchor="midleft")
-            gfx.blit_text(s, val, (x + w - 18, y + 25), 20, gfx.GOLD, True, anchor="midright")
+            gfx.blit_text(s, val, (x + w - 18, y + 25), 20, gfx.TEXT, True, anchor="midright")
             y += 58
         n = self.tally
-        gfx.rrect(s, (255, 255, 255, 18), (x, y, w, 74), 12)
         gfx.blit_text(s, "Game progress", (x + 18, y + 12), 17, gfx.TEXT_DIM)
         gfx.blit_text(s, f"{n.got} / {n.total}", (x + w - 18, y + 12), 17, gfx.TEXT, True, anchor="topright")
-        gfx.progress_bar(s, (x + 18, y + 46, w - 36, 9), n.frac, gfx.GOLD if n.complete else gfx.ACCENT_HI)
+        gfx.progress_bar(s, (x + 18, y + 46, w - 36, 9), n.frac)
         y += 82
         if self.new_award:
             info = AWARD_INFO[self.new_award]
             gfx.rrect(s, (255, 255, 255, 26), (x, y, w, 64), 12)
-            gfx.award_emblem(s, (x + 36, y + 32), self.new_award, 40, self.app.t)
+            gfx.award_emblem(s, (x + 36, y + 32), self.new_award, 40)
             gfx.blit_text(s, f"{info['name']} earned!", (x + 68, y + 10), 21, info["color"], True)
             gfx.blit_text(s, info["desc"], (x + 68, y + 38), 14, gfx.TEXT_DIM)
 
@@ -216,15 +211,15 @@ class Report(Screen):
         gfx.blit_text(s, f"Level {lv}", (bx, y), 24, gfx.TEXT, True)
         gfx.blit_text(s, f"{fmt_int(xp - base)} / {fmt_int(nxt - base)} XP", (bx + bw, y + 4), 17, gfx.TEXT_DIM,
                       anchor="topright")
-        gfx.progress_bar(s, (bx, y + 40, bw, 18), (xp - base) / max(1, nxt - base), gfx.tier_bar_color(lv))
+        gfx.progress_bar(s, (bx, y + 40, bw, 18), (xp - base) / max(1, nxt - base), gfx.accent)
         gained = xp - self.xp_before
         if gained > 0:
-            gfx.blit_text(s, f"+{fmt_int(gained)} XP", (bx, y + 66), 20, gfx.GOLD, True)
+            gfx.blit_text(s, f"+{fmt_int(gained)} XP", (bx, y + 66), 20, gfx.TEXT, True)
         if flash > 0 and self.shown_level > self.level_before:
-            gfx.blit_text(s, "LEVEL UP!", (bx + bw // 2, y + 8), int(26 + 10 * flash), gfx.GOLD, True, anchor="midtop")
+            gfx.blit_text(s, "Level up!", (bx + bw // 2, y + 8), int(26 + 10 * flash), gfx.TEXT, True, anchor="midtop")
         elif self.done and self.level_after > self.level_before:
             gfx.blit_text(s, f"Level {self.level_before}  →  {self.level_after}", (bx + bw // 2, y + 6), 20,
-                          gfx.GOLD, True, anchor="midtop")
+                          gfx.TEXT, True, anchor="midtop")
 
     def hints(self):
         if not self.ready:

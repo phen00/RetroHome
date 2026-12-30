@@ -2,7 +2,7 @@
 from ...retroach import media_url
 from .. import gfx
 from ..screen import Screen
-from ..widgets import list_rows, move, pills
+from ..widgets import list_rows, move, tabs
 from .achievements import Achievements
 from .common import badge, draw_icon_slot, fmt_int, url_image
 
@@ -10,6 +10,8 @@ TABS = ["Recently unlocked", "In progress", "Completed"]
 
 
 class Tracker(Screen):
+    quick_menu = True
+
     def __init__(self, app, tab=0, on_pick=None):
         super().__init__(app)
         self.tab = tab
@@ -21,6 +23,9 @@ class Tracker(Screen):
         ra = self.app.ra
         return [lambda: ra.recent, lambda: ra.in_progress, lambda: ra.completed][self.tab]()
 
+    def _show_tab(self, i):
+        self.tab, self.sel, self.scroll = i, 0, 0
+
     def _local(self, item):
         return self.app.library.by_ra.get(int(item.get("GameID") or 0))
 
@@ -29,8 +34,7 @@ class Tracker(Screen):
         if a == "b":
             self.app.pop()
         elif a in ("lb", "left", "rb", "right"):
-            self.tab = (self.tab + (1 if a in ("rb", "right") else -1)) % len(TABS)
-            self.sel = self.scroll = 0
+            self._show_tab((self.tab + (1 if a in ("rb", "right") else -1)) % len(TABS))
         elif a == "y":
             self.app.ra.refresh(force=True)
             self.app.toast("Refreshing…")
@@ -58,9 +62,9 @@ class Tracker(Screen):
             draw_icon_slot(s, (right - 48, 34, 48, 48),
                            url_image(self.app, media_url(p.get("UserPic", "")), 48, circle=True), 24)
             gfx.blit_text(s, p.get("User", ""), (right - 64, 36), 20, gfx.TEXT, True, anchor="topright")
-            gfx.blit_text(s, f"{fmt_int(p.get('TotalPoints', 0))} pts", (right - 64, 62), 16, gfx.GOLD,
+            gfx.blit_text(s, f"{fmt_int(p.get('TotalPoints', 0))} pts", (right - 64, 62), 16, gfx.TEXT_DIM,
                           anchor="topright")
-        pills(s, TABS, self.tab, 100, x=60)
+        tabs(s, TABS, self.tab, 98, x=60, on_tap=self._show_tab)
         items = self._items()
         if not items:
             gfx.blit_text(s, "Loading…" if ra.loading else ra.error or "Nothing here yet.", (60, 180), 20,
@@ -75,7 +79,7 @@ class Tracker(Screen):
         gfx.blit_text(s, it.get("Title", ""), (r.x + 80, r.y + 10), 19, gfx.TEXT, True, max_w=w)
         gfx.blit_text(s, it.get("Description", ""), (r.x + 80, r.y + 38), 15, gfx.TEXT_DIM, max_w=w)
         hc = " · HC" if str(it.get("HardcoreMode")).lower() in ("1", "true") else ""
-        gfx.blit_text(s, f"{it.get('Points', 0)} pts{hc}", (r.right - 20, r.y + 10), 17, gfx.GOLD, True,
+        gfx.blit_text(s, f"{it.get('Points', 0)} pts{hc}", (r.right - 20, r.y + 10), 17, gfx.TEXT_DIM, True,
                       anchor="topright")
         gfx.blit_text(s, f"{it.get('GameTitle', '')}  ·  {str(it.get('Date', ''))[:10]}", (r.right - 20, r.y + 40), 14,
                       gfx.TEXT_DIM, anchor="topright", max_w=320)
@@ -87,14 +91,13 @@ class Tracker(Screen):
         gfx.blit_text(s, it.get("Title", ""), (r.x + 80, r.y + 10), 19, gfx.TEXT, True, max_w=r.w - 330)
         gfx.blit_text(s, it.get("ConsoleName", ""), (r.x + 80, r.y + 38), 15, gfx.TEXT_DIM, max_w=r.w - 480)
         gfx.blit_text(s, f"{got} / {total}", (r.right - 20, r.y + 10), 17, gfx.TEXT, True, anchor="topright")
-        gfx.progress_bar(s, (r.right - 220, r.y + 43, 200, 8), got / total,
-                         gfx.GOLD if got >= total else gfx.ACCENT_HI)
+        gfx.progress_bar(s, (r.right - 220, r.y + 43, 200, 8), got / total)
         if self._local(it):
-            gfx.blit_text(s, "In your library", (r.right - 240, r.y + 38), 14, gfx.GREEN, anchor="topright")
+            gfx.blit_text(s, "In your library", (r.right - 240, r.y + 38), 14, gfx.accent, anchor="topright")
 
     def hints(self):
         items = self._items()
         h = [("a", "Achievements")] if items else []
         if items and self._local(items[min(self.sel, len(items) - 1)]):
             h.append(("x", "Show on Home"))
-        return [*h, ("lb", "Prev tab"), ("rb", "Next tab"), ("y", "Refresh"), ("b", "Back")]
+        return [*h, ("lb", ""), ("rb", "Tabs"), ("y", "Refresh"), ("b", "Back")]

@@ -5,8 +5,10 @@ start = the right-hand centre button, select = the left-hand one, guide = home/P
 """
 
 
-def family_from_name(name: str) -> str:
+def family_from_name(name: str, on_deck=False) -> str:
     n = (name or "").lower()
+    if on_deck and ("x-box 360 pad" in n or "steam virtual gamepad" in n):
+        return "steam"      # Steam presents the Deck's own controls as an Xbox 360 pad
     if any(k in n for k in ("dualsense", "ps5", "playstation 5")):
         return "ps5"
     if "xbox" in n or "xinput" in n or "x-box" in n:
@@ -37,13 +39,9 @@ LABELS = {
     "steam": dict(a="A", b="B", x="X", y="Y", lb="L1", rb="R1", start="Menu", select="View"),
 }
 
-# colours for round face-button glyphs
-FACE_COLORS = {
-    "letters": {"a": (80, 200, 120), "b": (230, 90, 90), "x": (80, 150, 240), "y": (240, 200, 70)},
-    "nintendo": {"a": (200, 200, 210), "b": (200, 200, 210), "x": (200, 200, 210), "y": (200, 200, 210)},
-    "shapes": {"cross": (124, 178, 232), "circle": (255, 102, 102), "square": (255, 105, 248),
-               "triangle": (64, 226, 160)},
-}
+# Settings > Button names ("" follows the controller)
+CHOICES = {"": "Automatic", "steam": "Steam Deck", "xbox": "Xbox", "playstation": "PlayStation 4",
+           "ps5": "PlayStation 5", "nintendo": "Nintendo Switch", "stadia": "Stadia"}
 
 
 def label(family: str, action: str) -> str:

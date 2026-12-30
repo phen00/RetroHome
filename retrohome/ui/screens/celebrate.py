@@ -1,7 +1,7 @@
 """Full-screen celebration for Mythic / Platinum awards and level-ups."""
 import math
 
-from ...progression import AWARD_INFO, AWARD_MYTHIC, award_xp, badge_change, style_name, tier_style
+from ...progression import AWARD_INFO, award_xp, badge_change, style_name, tier_style
 from .. import gfx
 from ..screen import Screen
 from .common import draw_icon_slot, url_image
@@ -15,6 +15,7 @@ class Celebrate(Screen):
         super().__init__(app)
         self.ev = event
         self.t = 0.0
+        app.sounds.play("award")
 
     def update(self, dt):
         self.t += dt
@@ -44,10 +45,10 @@ class Celebrate(Screen):
         ev = self.ev
         if ev["kind"] == "award":
             info = AWARD_INFO[ev["award"]]
-            col = gfx.hue(self.t * 0.2 + 0.85, 0.5, 1.0) if ev["award"] == AWARD_MYTHIC else info["color"]
+            col = info["color"]
             self._rays(s, center, col)
             pop = 1 + 0.15 * math.sin(min(1, self.t * 2) * math.pi)
-            gfx.award_emblem(s, center, ev["award"], int(190 * pop * appear) or 1, self.app.t)
+            gfx.award_emblem(s, center, ev["award"], int(190 * pop * appear) or 1)
             gfx.blit_text(s, info["name"].upper(), (gfx.W // 2, 455), 64, col, True, anchor="center")
             gfx.blit_text(s, info["desc"], (gfx.W // 2, 510), 22, gfx.TEXT_DIM, anchor="center")
             icon = url_image(self.app, ev.get("icon"), 56, radius=10)
@@ -55,7 +56,7 @@ class Celebrate(Screen):
             x = gfx.W // 2 - (tw + 72) // 2
             draw_icon_slot(s, (x, 550, 56, 56), icon, 10)
             gfx.blit_text(s, ev["title"], (x + 72, 578), 28, gfx.TEXT, True, anchor="midleft", max_w=900)
-            gfx.blit_text(s, f"+{award_xp(ev['award'], ev.get('size', 0)):,} XP", (gfx.W // 2, 650), 24, gfx.GOLD,
+            gfx.blit_text(s, f"+{award_xp(ev['award'], ev.get('size', 0)):,} XP", (gfx.W // 2, 650), 24, gfx.TEXT,
                           True, anchor="center")
         else:
             st = tier_style(ev["new"])

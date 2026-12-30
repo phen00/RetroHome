@@ -7,7 +7,7 @@ from ...accounts import EMAIL_RE, AccountError, OnlineClient, check_pin, hash_pi
 from ...retroach import MEDIA
 from .. import gfx
 from ..screen import Screen
-from ..widgets import row_box
+from ..widgets import row_box, tap_row, zone
 from .common import url_image
 from .keyboard import Keyboard
 from .menu import Menu
@@ -38,7 +38,7 @@ def _plus(big, size):
 
 def _globe(big, size):
     c = size / 2
-    gfx.draw.circle(big, gfx.ACCENT, (c, c), c)
+    gfx.draw.circle(big, gfx.accent, (c, c), c)
     gfx.draw.circle(big, gfx.TEXT, (c, c), 34, 2)
     gfx.draw.ellipse(big, gfx.TEXT, (c - 15, c - 34, 30, 68), 2)
     gfx.draw.line(big, gfx.TEXT, (c - 34, c), (c + 34, c), 2)
@@ -149,7 +149,8 @@ class UserSelect(Screen):
             r = pygame.Rect(int(x), y, CARD_W, CARD_H)
             if r.right < 0 or r.x > gfx.W:
                 continue
-            row_box(s, r, i == self.sel, self.app.t, 22)
+            row_box(s, r, i == self.sel)
+            zone(r, tap_row(self, i))
             c = (r.centerx, r.y + 95)
             if kind == "user":
                 prof = self.app.config.profiles[pid]

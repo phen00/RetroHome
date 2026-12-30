@@ -66,7 +66,7 @@ class Welcome(Menu):
             "RetroHome needs EmuDeck (emudeck.com): EmuDeck installs the emulators that launch your "
             "games. Point RetroHome at the Emulation/roms folder EmuDeck made.",
             on_back=(lambda: app.pop()) if from_settings else None,
-            step="" if from_settings else "FIRST-TIME SETUP",
+            step="" if from_settings else "First-time setup",
         )
         items = []
         for c in default_rom_dir_candidates():
@@ -193,14 +193,14 @@ class FolderBrowser(Screen):
     def draw(self, s):
         gfx.blit_text(s, self.title, (120, 60), 36, gfx.TEXT, True)
         cur = str(self.path) if self.path else "This computer"
-        gfx.blit_text(s, cur, (120, 112), 20, gfx.ACCENT_HI, max_w=gfx.W - 240)
+        gfx.blit_text(s, cur, (120, 112), 20, gfx.TEXT_DIM, max_w=gfx.W - 240)
         use = text_label(self.app.input.pad_family, "x") if self.app.input.last_device == "pad" else "X"
         if self.path and self.found:
             gfx.blit_text(s, f"✓ Looks like a ROM folder ({self.found} systems) - press {use} to use it",
                           (120, 142), 18, gfx.GREEN)
         elif self.path:
             gfx.blit_text(s, f"Open the folder, then press {use} to use it", (120, 142), 18, gfx.TEXT_DIM)
-        for i, r in list_rows(self, s, len(self.entries), 184, 52, gap=8, radius=10, margin=120, bottom=80):
+        for i, r in list_rows(self, s, len(self.entries), 184, 52, gap=8, margin=120, bottom=80):
             name, path = self.entries[i]
             icon = "↑" if path is None else "›"
             gfx.blit_text(s, icon, (r.x + 24, r.centery), 20, gfx.TEXT_DIM, anchor="center")
@@ -224,11 +224,9 @@ class RASetup(Menu):
         self.busy = False
         super().__init__(
             app, "RetroAchievements",
-            "Sign in to track achievements on the home screen. Easiest: Sign in with password - "
-            "RetroHome opens retroachievements.org and picks up your Web API key for you. Or type your "
-            "username and Web API key (from Settings on retroachievements.org). Also sign in to "
-            "RetroAchievements inside RetroArch / your emulators so they can unlock.",
-            on_back=self._back, step="LINK YOUR ACCOUNT" if first_run else "")
+            "Sign in to follow your achievements here. To earn them, sign in inside RetroArch and your other "
+            "emulators as well.",
+            on_back=self._back, step="Link your account" if first_run else "")
         self._build()
 
     def _back(self):
@@ -240,7 +238,7 @@ class RASetup(Menu):
     def _build(self):
         masked = (self.key[:4] + "•" * max(0, len(self.key) - 4)) if self.key else "Not set"
         items = [
-            ("Sign in with password", "Opens retroachievements.org - sign in there and RetroHome finds your key",
+            ("Sign in with password", "The easy way: sign in on their site and RetroHome does the rest",
              self._password_sign_in),
             ("Username", self.user or "Not set", lambda: self.app.push(
                 Keyboard(self.app, "RetroAchievements username", self.user, self._set_user))),

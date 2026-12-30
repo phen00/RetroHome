@@ -1,6 +1,8 @@
 """Bits shared by several screens."""
 import time
 
+import pygame
+
 from ...retroach import badge_url
 from .. import gfx
 
@@ -60,6 +62,39 @@ def tile_surface(app, game, size, radius=14):
                                    lambda: gfx.round_corners(gfx.placeholder(game, (size, size)), radius))
 
 
+def box_surface(app, game, height):
+    """The game's box in its own shape, `height` tall: SNES boxes are wide, PS1 cases square, Wii ones tall."""
+    def make(im):
+        w, h = im.get_size()
+        shape = max(0.62, min(1.6, w / h))          # crop only what no real box looks like
+        return gfx.round_corners(gfx.cover(im, round(height * shape), height), 4)
+    art = app.artwork.get(game) if app.artwork else None
+    box = art and app.images.derive(("box", height), art, make)
+    size = (round(height * 0.72), height)
+    return box or app.images.once(("blank box", height, game.id, game.display_title),
+                                  lambda: gfx.round_corners(gfx.placeholder(game, size), 4))
+
+
+def box_in(app, s, game, cell):
+    """Stand the game's box, in its own shape, on the bottom of a cell. Returns where it is."""
+    cell = pygame.Rect(cell)
+    box = box_surface(app, game, cell.h)
+    w = box.get_width()
+    if w > cell.w:
+        box = box_surface(app, game, int(cell.h * cell.w / w))
+    r = box.get_rect(midbottom=cell.midbottom)
+    s.blit(box, r)
+    return r
+
+
+def day(stamp):
+    """'2026-12-30 18:05:04' -> '30 Dec 2026'"""
+    try:
+        return time.strftime("%d %b %Y", time.strptime(str(stamp)[:10], "%Y-%m-%d")).lstrip("0")
+    except ValueError:
+        return ""
+
+
 def url_image(app, url, size, circle=False, radius=8, grey=False):
     """Remote image (RA badge/avatar/icon) scaled to size, or None while loading."""
     p = app.images.url_path(url)
@@ -96,6 +131,22 @@ def blurred_art(app, s, game):
     """The game's box art, blurred, behind the whole screen."""
     art = app.artwork.get(game, fetch=False) if app.artwork else None
     bg = art and app.images.derive(("blurbg", gfx.W, gfx.H), art,
-                                   lambda im: gfx.blur(gfx.cover(im, gfx.W, gfx.H)))
+                                   lambda im: gfx.blur(gfx.cover(im, gfx.W, gfx.H), 60))
     if bg:
         s.blit(bg, (0, 0))
+
+
+def battery(app, s, right, cy):
+    """Battery level, right-aligned (nothing on machines without a battery). Returns its left edge."""
+    b = app.battery
+    if not b:
+        return right
+    pct = max(0, min(100, b.battery_percent))
+    low = pct <= 15 and not b.plugged_in
+    col = gfx.RED if low else gfx.GREEN if b.plugged_in else gfx.TEXT_DIM
+    body = (right - 31, cy - 7, 28, 14)
+    gfx.rrect(s, col, body, 4, 2)
+    gfx.rrect(s, col, (right - 2, cy - 3, 2, 6), 0)
+    gfx.rrect(s, col, (right - 28, cy - 4, max(2, round(22 * pct / 100)), 8), 2)
+    return gfx.blit_text(s, f"{pct}%", (right - 38, cy), 15, gfx.RED if low else gfx.TEXT_DIM, True,
+                         anchor="midright").x

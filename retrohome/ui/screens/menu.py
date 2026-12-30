@@ -38,25 +38,20 @@ class Menu(Screen):
     def draw(self, s):
         x = 120
         if self.step:
-            gfx.blit_text(s, self.step, (x, 70), 18, gfx.ACCENT_HI, True)
-        gfx.blit_text(s, self.title, (x, 100), 40, gfx.TEXT, True, max_w=gfx.W - 240)
-        y = 162
+            gfx.blit_text(s, self.step, (x, 40), 18, gfx.accent, True)
+        gfx.blit_text(s, self.title, (x, 72), 42, gfx.TEXT, True, max_w=gfx.W - 240)
+        y = 130
         if self.subtitle:
             for ln in gfx.wrap(self.subtitle, 20, gfx.W - 240, max_lines=4):
                 gfx.blit_text(s, ln, (x, y), 20, gfx.TEXT_DIM)
                 y += 28
-        y0, row_h = y + 24, 74
-        for i, r in list_rows(self, s, len(self.items), y0, row_h, margin=x, bottom=90):
+        for i, r in list_rows(self, s, len(self.items), y + 24, 74, margin=x, bottom=70):
             label, detail, _ = self.items[i]
             if detail:
                 gfx.blit_text(s, label, (r.x + 24, r.y + 10), 22, gfx.TEXT, True, max_w=r.w - 48)
                 gfx.blit_text(s, detail, (r.x + 24, r.y + 38), 16, gfx.TEXT_DIM, max_w=r.w - 48)
             else:
                 gfx.blit_text(s, label, (r.x + 24, r.centery), 22, gfx.TEXT, True, max_w=r.w - 48, anchor="midleft")
-        if self.scroll > 0:
-            gfx.blit_text(s, "▲", (gfx.W // 2, y0 - 16), 14, gfx.TEXT_FAINT, anchor="center")
-        if self.items and i + 1 < len(self.items):
-            gfx.blit_text(s, "▼", (gfx.W // 2, r.bottom + 18), 14, gfx.TEXT_FAINT, anchor="center")
 
     def hints(self):
         h = [("a", "Select")]

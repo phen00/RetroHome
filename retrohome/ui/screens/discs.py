@@ -5,7 +5,7 @@ from pathlib import Path
 from ...paths import cache_dir
 from .. import gfx
 from ..screen import Screen
-from ..widgets import panel, row_box
+from ..widgets import panel, row_box, tap_row, zone
 from .common import tile_surface
 
 
@@ -54,11 +54,12 @@ class DiscPicker(Screen):
         panel(s, box)
         bx, by = box[0], box[1]
         s.blit(tile_surface(self.app, self.game, 80, 12), (bx + 30, by + 28))
-        gfx.blit_text(s, "Choose a disc", (bx + 128, by + 34), 16, gfx.ACCENT_HI, True)
+        gfx.blit_text(s, "Choose a disc", (bx + 128, by + 34), 16, gfx.TEXT_DIM, True)
         gfx.blit_text(s, self.game.display_title, (bx + 128, by + 56), 28, gfx.TEXT, True, max_w=560)
         y = by + 130
         for i, (label, detail, _) in enumerate(self.options):
-            row_box(s, (bx + 30, y, 660, 56), i == self.sel, self.app.t, 12)
+            row_box(s, (bx + 30, y, 660, 56), i == self.sel)
+            zone((bx + 30, y, 660, 56), tap_row(self, i))
             gfx.blit_text(s, label, (bx + 50, y + 8), 20, gfx.TEXT, True)
             gfx.blit_text(s, detail, (bx + 50, y + 33), 14, gfx.TEXT_DIM, max_w=620)
             y += 66

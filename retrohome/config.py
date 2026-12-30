@@ -31,6 +31,10 @@ GLOBAL_DEFAULTS = {
     "auto_update_check": True,    # look for a new release on GitHub at start-up
     "skipped_update": "",
     "friend_alerts": True,        # notify when someone you follow on RetroAchievements starts playing
+    "button_names": "",           # controller family for prompts; "" follows the controller in use
+    "accent": "white",            # highlight colour (gfx.ACCENTS); "" matches the game on screen
+    "menu_sounds": True,
+    "animations": True,           # glides, fades and the start-up screen
     "browser_mode": {},           # browser graphics setup that works, per session ("gaming" / "desktop")
 }
 PROFILE_DEFAULTS = {

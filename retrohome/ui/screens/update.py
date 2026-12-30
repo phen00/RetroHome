@@ -101,7 +101,7 @@ class UpdatePrompt(Screen):
         box = pygame.Rect(0, 0, BOX_W, BOX_H)
         box.center = (gfx.W // 2, gfx.H // 2)
         panel(s, box)
-        gfx.blit_text(s, "UPDATE AVAILABLE", (box.x + 36, box.y + 30), 15, gfx.ACCENT_HI, True)
+        gfx.blit_text(s, "Update available", (box.x + 36, box.y + 28), 17, gfx.accent, True)
         gfx.blit_text(s, f"RetroHome {self.info['version']}", (box.x + 36, box.y + 54), 32, gfx.TEXT, True)
         gfx.blit_text(s, f"You have {__version__}", (box.right - 36, box.y + 66), 16, gfx.TEXT_DIM, anchor="topright")
         lines = self.lines
@@ -113,12 +113,13 @@ class UpdatePrompt(Screen):
             gfx.blit_text(s, ln, (area.x, y), 17, gfx.TEXT_DIM)
             y += 26
         if len(lines) > per:
-            gfx.blit_text(s, "▲▼ more", (area.right, area.bottom - 4), 13, gfx.TEXT_FAINT, anchor="bottomright")
+            gfx.blit_text(s, "Up and down for more", (area.right, area.bottom - 4), 14, gfx.TEXT_FAINT,
+                          anchor="bottomright")
         if self.info.get("size"):
             gfx.blit_text(s, f"Download: {self.info['size'] / 1e6:.0f} MB · RetroHome restarts when it's done. "
                              "Your settings and progress are kept.", (box.x + 36, box.bottom - 90), 14, gfx.TEXT_FAINT,
                           max_w=BOX_W - 72)
-        button_row(s, [o[0] for o in self.options], self.sel, box.right - 36, box.bottom - 64)
+        button_row(self, s, self.options, box.right - 36, box.bottom - 68)
 
     def hints(self):
         return [("a", "Select"), ("b", "Later")]

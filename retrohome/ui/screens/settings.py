@@ -1,12 +1,19 @@
-"""Settings menu."""
+"""Settings: categories on the left, what's in them on the right."""
 import os
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
+
+import pygame
 
 from ... import __version__
 from ...accounts import online_server
 from ...emulators import STANDALONE, LaunchError
+from ...padstyle import CHOICES
 from ...paths import FROZEN
+from .. import gfx
+from ..screen import Screen
+from ..widgets import focus, list_window, move, row_box, switch, zone
 from .browser_host import (
     MODE_NAMES,
     InstallBrowser,
@@ -18,92 +25,252 @@ from .browser_host import (
     session_kind,
 )
 from .menu import Menu
-from .profile import Profile
 from .setup import FolderBrowser, RASetup, Welcome
 from .update import check_for_updates
 from .users import ManageUser, OnlineSignIn, UserSelect
 
+LEFT_W = 290            # the list of categories
+ROW_H = 62
 
-class Settings(Menu):
-    def __init__(self, app):
-        super().__init__(app, "Settings", "", on_back=lambda: app.pop())
+
+class Row(NamedTuple):
+    label: str
+    detail: str
+    action: object
+    value: object = None        # True / False draws a switch, text is shown at the right
+
+
+class Settings(Screen):
+    quick_menu = True
+
+    def __init__(self, app, category=0):
+        super().__init__(app)
+        self.categories = [("Account", self._account_rows), ("Games", self._game_rows),
+                           ("Screen and sound", self._screen_rows), ("Emulators and browser", self._emulator_rows),
+                           ("System", self._system_rows)]
+        self.cat = category
+        self.inside = False     # the right-hand side has the focus
+        self.sel = self.scroll = 0
         self._build()
 
     def on_resume(self):
         self._build()
 
     def _build(self):
-        app = self.app
-        cfg = app.config
-        lib = app.library
-        ra_detail = f"Signed in as {cfg['ra_user']}" if cfg.ra_enabled else "Not signed in"
-        n_games = len(lib.all)
+        self.rows = self.categories[self.cat][1]()
+
+    # ------------------------------------------------------------ what's in each category
+    def _account_rows(self):
+        app, cfg = self.app, self.app.config
         remote = cfg["remote"] or {}
-        online = (f"Signed in as {remote.get('email') or remote.get('username')}" +
-                  (f" · {app.online_status}" if app.online_status else "")
-                  if remote.get("token") else "Not signed in - A to create an account with your email")
-        ww, wh = app.window_size()
-        items = [
-            ("Switch user", f"Signed in here as {cfg['name']}", self._switch),
-            ("Account", "Rename, PIN, sign out, delete", self._account),
-            *([("RetroHome account", online, self._online)] if online_server() else []),
-            ("RetroAchievements account", ra_detail, self._ra),
-            ("Profile & trophies", "Your level, play time, Platinum and Mythic awards", self._profile),
-            ("ROM folder", cfg["rom_dir"] or "Not set", self._rom_dir),
-            ("Rescan library", f"{n_games} games in {len(lib.by_system)} systems", self._rescan),
-            ("Refresh achievements", "Re-download your profile and progress", self._refresh_ra),
-            ("Retry missing pictures", "Look online again for box art and screenshots", self._retry_art),
-            ("Window size", ("Fullscreen" if cfg["fullscreen"] else f"{ww} × {wh}") +
-             "  ·  A: bigger, X: smaller  (or Ctrl + / Ctrl -, or drag the window edge)", self._bigger),
-            ("Fullscreen", "On" if cfg["fullscreen"] else "Off  (F11 also toggles)", self._fullscreen),
-            ("Show games without achievements",
-             ("On - every game in your roms folder" if cfg["show_all_games"] else
-              "Off - only games with a RetroAchievements set") +
-             ("" if app.ra.enabled else " (applies once you sign in to RetroAchievements)"),
-             partial(self._toggle, "show_all_games")),
-            ("Friend notifications",
-             "On - tells you when someone you follow starts playing" if cfg["friend_alerts"] else "Off",
-             partial(self._toggle, "friend_alerts")),
-            ("Screenshot backgrounds", "On" if cfg["screenshot_backgrounds"] else "Off",
-             partial(self._toggle, "screenshot_backgrounds")),
-            ("Ask who's playing at start-up", "On" if cfg["ask_user_on_start"] else "Off",
-             partial(self._toggle, "ask_user_on_start")),
-            ("Browser for the RA Library", self._browser_detail(), self._browser),
-            ("Browser graphics", self._browser_mode_detail(), self._next_browser_mode),
-            ("Emulator setup", "Check which consoles are ready to play", self._emus),
-            ("Emulators folder", (app.emus.overrides.get("emulators_dir") if app.emus else "") or
-             "Automatic (finds EmuDeck's emulators)", self._emus_dir),
-            ("Check for updates", f"You have RetroHome {__version__}", self._check_updates),
-            ("Automatic update checks", "On - checks GitHub at start-up" if cfg["auto_update_check"] else "Off",
-             partial(self._toggle, "auto_update_check")),
-            ("Quit RetroHome", "", self._quit),
-        ]
-        self.set_items(items)
+        online = "Not signed in. Keeps your level, favourites and play time safe and in sync"
+        if remote.get("token"):
+            online = f"Signed in as {remote.get('email') or remote.get('username')}" + (
+                f" ({app.online_status})" if app.online_status else "")
+        rows = [Row("Switch user", f"You're {cfg['name']}",
+                    partial(self._open, lambda a: UserSelect(a, switching=True))),
+                Row("This user", "Rename, PIN, sign out or delete", self._this_user),
+                Row("RetroAchievements account",
+                    f"Signed in as {cfg['ra_user']}" if cfg.ra_enabled else "Not signed in",
+                    partial(self._open, RASetup))]
+        if online_server():
+            rows.append(Row("RetroHome account", online, self._online))
+        return [*rows, Row("Refresh achievements", "Download your profile and progress again", self._refresh_ra),
+                Row("Friend notifications", "When someone you follow starts playing",
+                    partial(self._toggle, "friend_alerts"), cfg["friend_alerts"])]
+
+    def _game_rows(self):
+        cfg, lib = self.app.config, self.app.library
+        return [Row("ROM folder", cfg["rom_dir"] or "Not set",
+                    partial(self._open, lambda a: Welcome(a, from_settings=True))),
+                Row("Rescan games", f"{len(lib.all)} games on {len(lib.by_system)} consoles", self._rescan),
+                Row("Show games without achievements",
+                    "Everything in your ROM folder, not only games with a RetroAchievements set" if self.app.ra.enabled
+                    else "Applies once you sign in to RetroAchievements",
+                    partial(self._toggle, "show_all_games"), cfg["show_all_games"]),
+                Row("Find missing pictures", "Look online again for box art and screenshots", self._retry_art)]
+
+    def _screen_rows(self):
+        cfg = self.app.config
+        w, h = self.app.window_size()
+        return [Row("Fullscreen", "F11 on a keyboard", self._fullscreen, bool(cfg["fullscreen"])),
+                Row("Window size", "Bigger or smaller, when not in fullscreen", self._bigger,
+                    "Fullscreen" if cfg["fullscreen"] else f"{w} × {h}"),
+                Row("Highlight colour", "The outline, bars and switches", self._next_accent,
+                    gfx.ACCENTS.get(cfg["accent"], gfx.ACCENTS["white"])[0]),
+                Row("Button names", "What the prompts call your controller's buttons", self._next_names,
+                    CHOICES.get(cfg["button_names"], "Automatic")),
+                Row("Game screenshots", "Fade in behind the game you're on",
+                    partial(self._toggle, "screenshot_backgrounds"), cfg["screenshot_backgrounds"]),
+                Row("Menu sounds", "Quiet blips as you move around", self._toggle_sounds, cfg["menu_sounds"]),
+                Row("Animations", "Gliding, fading and the start-up screen", partial(self._toggle, "animations"),
+                    cfg["animations"])]
+
+    def _emulator_rows(self):
+        chosen = self.app.emus.overrides.get("emulators_dir") if self.app.emus else ""
+        return [Row("Check emulators", "See which consoles are ready to play", self._emus),
+                Row("Emulators folder", chosen or "Automatic: finds the ones EmuDeck installed", self._emus_dir),
+                Row("Browser for the RA Library", self._browser_detail(), self._browser),
+                Row("Browser graphics", self._browser_mode_detail(), self._next_browser_mode)]
+
+    def _system_rows(self):
+        cfg = self.app.config
+        return [Row("Check for updates", f"You have RetroHome {__version__}", self._check_updates),
+                Row("Look for updates by itself", "At start-up, and every few hours",
+                    partial(self._toggle, "auto_update_check"), cfg["auto_update_check"]),
+                Row("Ask who's playing", "At start-up, even with one user", partial(self._toggle, "ask_user_on_start"),
+                    cfg["ask_user_on_start"]),
+                Row("Quit RetroHome", "", self._quit)]
+
+    # ------------------------------------------------------------ input
+    def _show(self, i):
+        self.cat, self.sel, self.scroll = i % len(self.categories), 0, 0
+        self._build()
 
     def on_action(self, a):
-        if a == "x" and self.items and self.items[self.sel][0] == "Window size":
+        if a == "b" and not self.inside:
+            self.app.pop()
+        elif a in ("lb", "rb"):
+            self._show(self.cat + (1 if a == "rb" else -1))
+        elif not self.inside:
+            if a in ("up", "down"):
+                self._show(self.cat + (1 if a == "down" else -1))
+            elif a in ("right", "a"):
+                self.inside = True
+        elif a in ("b", "left"):
+            self.inside = False
+        elif a in ("up", "down"):
+            self.sel = move(self.sel, a, len(self.rows))
+        elif a == "a":
+            self.rows[self.sel].action()
+        elif a == "x" and self.rows[self.sel].label == "Window size":
             self.app.step_window_size(-1)
             self._build()
-            return
-        super().on_action(a)
 
     def hints(self):
-        h = super().hints()
-        if self.items and self.items[self.sel][0] == "Window size":
-            h = [("a", "Bigger"), ("x", "Smaller"), ("b", "Back")]
-        return h
+        if not self.inside:
+            return [("a", "Open"), ("b", "Back")]
+        row = self.rows[min(self.sel, len(self.rows) - 1)]
+        if row.label == "Window size":
+            return [("a", "Bigger"), ("x", "Smaller"), ("b", "Back")]
+        verb = "Switch" if isinstance(row.value, bool) else "Change" if row.value else "Select"
+        return [("a", verb), ("b", "Back")]
+
+    # ------------------------------------------------------------ drawing
+    def draw(self, s):
+        gfx.blit_text(s, "Settings", (60, 30), 38, gfx.TEXT, True)
+        y0 = 112
+        for i, (name, _) in enumerate(self.categories):
+            r = pygame.Rect(48, y0 + i * 58, LEFT_W, 50)
+            here = i == self.cat
+            if here and not self.inside:
+                gfx.rrect(s, gfx.PANEL_HI, r, 6)
+                focus(r, 6)
+            gfx.blit_text(s, name, (r.x + 18, r.centery), 19, gfx.TEXT if here else gfx.TEXT_DIM, True,
+                          anchor="midleft")
+
+            def tapped(i=i):
+                self.inside = False
+                self._show(i)
+            zone(r, tapped)
+        x = 48 + LEFT_W + 44
+        w = min(gfx.W - 60 - x, 1000)
+        for i in list_window(self, len(self.rows), (gfx.H - 60 - y0) // ROW_H):
+            row = self.rows[i]
+            r = pygame.Rect(x, y0 + (i - self.scroll) * ROW_H, w, ROW_H - 8)
+            row_box(s, r, self.inside and i == self.sel)
+            value_w = 0
+            if isinstance(row.value, bool):
+                switch(s, r.right - 20, r.centery, row.value)
+                value_w = 72
+            elif row.value:
+                value_w = 20 + gfx.blit_text(s, row.value, (r.right - 20, r.centery), 17, gfx.TEXT, True,
+                                             anchor="midright").w
+            gfx.blit_text(s, row.label, (r.x + 20, r.centery), 19, gfx.TEXT, True, max_w=r.w - 60 - value_w,
+                          anchor="midleft")
+
+            def pressed(i=i):
+                self.inside, self.sel = True, i
+                self.app.act("a")
+            zone(r, pressed)
+
+        if self.inside:         # only the row you're on explains itself
+            gfx.blit_text(s, self.rows[self.sel].detail, (x, gfx.H - 26), 16, gfx.TEXT_DIM, anchor="midleft",
+                          max_w=self.app.hints_left(self.hints()) - x - 30)
+
+    # ------------------------------------------------------------ what the rows do
+    def _open(self, screen):
+        self.app.push(screen(self.app))
+
+    def _toggle(self, key):
+        """Switch an on/off setting."""
+        self.app.config[key] = not self.app.config[key]
+        self._build()
+
+    def _toggle_sounds(self):
+        self._toggle("menu_sounds")
+        if self.app.config["menu_sounds"]:
+            self.app.sounds.open()
+            self.app.sounds.play("ok")
+        else:
+            self.app.sounds.close()
+
+    def _next_accent(self):
+        keys, cur = list(gfx.ACCENTS), self.app.config["accent"]
+        self.app.config["accent"] = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else "white"
+        self._build()
+
+    def _next_names(self):
+        keys = list(CHOICES)
+        cur = self.app.config["button_names"]
+        new = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else ""
+        self.app.config["button_names"] = self.app.input.chosen = new
+        self._build()
+
+    def _this_user(self):
+        if self.app.config.active_id:
+            self.app.push(ManageUser(self.app, self.app.config.active_id))
+
+    def _online(self):
+        if (self.app.config["remote"] or {}).get("token"):
+            self.app.sync_online()
+            self.app.toast("Syncing your RetroHome account…")
+        else:
+            self.app.push(OnlineSignIn(self.app, attach=self.app.config.active_id))
+
+    def _refresh_ra(self):
+        ra = self.app.ra
+        if not ra.enabled:
+            self._open(RASetup)
+            return
+        ra.refresh(force=True)
+        for gid in list(ra.progress):
+            ra.game_progress(gid, force=True)
+        self.app.toast("Refreshing achievements…")
+
+    def _bigger(self):
+        self.app.step_window_size(1)
+        self._build()
+
+    def _check_updates(self):
+        self.app.toast("Checking for updates…")
+        check_for_updates(self.app, manual=True)
+
+    def _rescan(self):
+        self.app.toast("Looking for new games…")
+        self.app.rescan()
 
     def _browser_detail(self):
         if FROZEN:
-            return ("Built in - A to test it" if browser_available() else "Not included in this build")
-        return ("Installed - A to reinstall/update" if browser_available()
-                else "Not installed - A to install (about 150-200 MB)")
+            return ("Built in. Open it to test it" if browser_available() else "Not included in this build")
+        return ("Installed. Select to reinstall or update it" if browser_available()
+                else "Not installed. Select to install it (about 150-200 MB)")
 
     def _browser_mode_detail(self):
         m = saved_mode(self.app)
         where = "Gaming Mode" if session_kind() == "gaming" else "this desktop"
-        return (f"{MODE_NAMES.get(m, m)} on {where} - A to change" if m else
-                "Automatic - if the browser crashes, RetroHome tries other setups and remembers the one that works")
+        return (f"{MODE_NAMES.get(m, m)} on {where}" if m else
+                "Automatic: tries other setups if the browser crashes, and remembers what works")
 
     def _next_browser_mode(self):
         modes = ["", *browser_modes()]
@@ -119,58 +286,6 @@ class Settings(Menu):
                 self.app.toast("This release was built without the browser")
             return
         self.app.push(InstallBrowser(self.app, lambda: None))
-
-    def _switch(self):
-        self.app.push(UserSelect(self.app, switching=True))
-
-    def _account(self):
-        if self.app.config.active_id:
-            self.app.push(ManageUser(self.app, self.app.config.active_id))
-
-    def _online(self):
-        remote = self.app.config["remote"] or {}
-        if remote.get("token"):
-            self.app.sync_online()
-            self.app.toast("Syncing with RetroHome Online…")
-            return
-        self.app.push(OnlineSignIn(self.app, attach=self.app.config.active_id))
-
-    def _profile(self):
-        self.app.push(Profile(self.app))
-
-    def _bigger(self):
-        self.app.step_window_size(1)
-        self._build()
-
-    def _toggle(self, key):
-        """Switch an on/off setting."""
-        self.app.config[key] = not self.app.config[key]
-        self._build()
-
-    def _check_updates(self):
-        self.app.toast("Checking for updates…")
-        check_for_updates(self.app, manual=True)
-
-    def _rom_dir(self):
-        self.app.push(Welcome(self.app, from_settings=True))
-
-    def _rescan(self):
-        self.app.pop()
-        self.app.toast("Rescanning…")
-        self.app.rescan()
-
-    def _ra(self):
-        self.app.push(RASetup(self.app))
-
-    def _refresh_ra(self):
-        if not self.app.ra.enabled:
-            self._ra()
-            return
-        self.app.ra.refresh(force=True)
-        for g in self.app.library.all:
-            if g.ra_game_id and g.ra_game_id in self.app.ra.progress:
-                self.app.ra.game_progress(g.ra_game_id, force=True)
-        self.app.toast("Refreshing achievements…")
 
     def _retry_art(self):
         art = self.app.artwork

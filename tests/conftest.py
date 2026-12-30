@@ -230,7 +230,7 @@ class Driver:
 
     def press(self, *actions):
         for a in actions:
-            self.app.top.on_action(a)
+            self.app.act(a)
             self.step()
 
     @property

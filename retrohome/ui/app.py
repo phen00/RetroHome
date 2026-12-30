@@ -1,5 +1,6 @@
 """The app itself: window, screen stack, users, playing games, and the main loop."""
 import contextlib
+import math
 import sys
 import threading
 import time
@@ -33,14 +34,18 @@ from .screens.celebrate import Celebrate  # noqa: E402
 from .screens.common import blurred_art  # noqa: E402
 from .screens.discs import DiscPicker  # noqa: E402
 from .screens.home import Home  # noqa: E402
+from .screens.quick_menu import QuickMenu  # noqa: E402
 from .screens.report import Report, snapshot  # noqa: E402
 from .screens.setup import Welcome  # noqa: E402
+from .screens.splash import Splash  # noqa: E402
 from .screens.update import UpdatePrompt, check_for_updates  # noqa: E402
 from .screens.users import OnlineSignIn, UserSelect  # noqa: E402
+from .sound import Sounds  # noqa: E402
 
 # Frames per second. Nothing on a menu needs 60 while nobody touches it, and it saves battery.
 FPS, FPS_IDLE, FPS_BACKGROUND, FPS_PLAYING = 60, 30, 10, 5
 IDLE_AFTER = 8.0            # seconds without a button press
+FADE = 0.16                 # seconds one screen takes to give way to another
 SYNCED = ("favourites", "history", "fav_events")        # what a RetroHome account keeps in sync
 
 
@@ -50,17 +55,17 @@ class Playing(Screen):
     def __init__(self, app, game, proc, label):
         super().__init__(app)
         self.game, self.proc, self.label = game, proc, label
-        self.started = time.time()
+        self.started = time.monotonic()     # stands still while the Deck sleeps, so sleep isn't play time
 
     def update(self, dt):
         if self.proc.poll() is not None:
-            self.app.game_finished(self.game, time.time() - self.started, self.proc.returncode)
+            self.app.game_finished(self.game, time.monotonic() - self.started, self.proc.returncode)
 
     def draw(self, s):
         blurred_art(self.app, s, self.game)
         gfx.dim(s, (0, 0, 0, 150))
         cx, cy = gfx.W // 2, gfx.H // 2
-        mins = int(time.time() - self.started) // 60
+        mins = int(time.monotonic() - self.started) // 60
         gfx.blit_text(s, "Now playing", (cx, cy - 70), 22, gfx.TEXT_DIM, anchor="center")
         gfx.blit_text(s, self.game.display_title, (cx, cy - 20), 40, gfx.TEXT, True, max_w=1100, anchor="center")
         gfx.blit_text(s, f"{self.game.system.name}  ·  {self.label}  ·  {mins} min", (cx, cy + 30), 20, gfx.TEXT_DIM,
@@ -83,11 +88,21 @@ class App:
             pygame.display.set_icon(pygame.image.load(str(resource("assets", "icon.png"))))
         self.tasks = Tasks()
         self.images = gfx.Images(self.tasks)
-        self.display = self.canvas = self.bg = None
+        self.display = self.canvas = None
         self._open_display(bool(self.config["fullscreen"]))
         pygame.mouse.set_visible(False)
         self.clock = pygame.time.Clock()
         self.input = Input()
+        self.input.chosen = self.config["button_names"]
+        self.touch = widgets.Touch()
+        self.sounds = Sounds(self.config["menu_sounds"])
+        self.battery = None             # pygame's PowerState, on machines with a battery
+        self._next_battery = 0.0
+
+        self.room = gfx.DEFAULT_ROOM    # colour the room is heading for (the game on screen sets it)
+        self._room_now = [float(c) for c in self.room]
+        gfx.set_room(self.room, self._accent())
+        self._leaving = None            # [picture of the previous screen, seconds left]: it fades out
 
         self.stack = []
         self.toasts = []                # [text, seconds left]
@@ -146,7 +161,8 @@ class App:
         if gfx.set_view(k, lw, lh):
             self.images.clear_scaled()
         self.canvas = gfx.Layer(self.display.subsurface(((rw - cw) // 2, (rh - ch) // 2, cw, ch)), k)
-        self.bg = gfx.opaque(gfx.vgradient((gfx.W, gfx.H), (*gfx.BG2, 255), (*gfx.BG, 255)))
+        self._leaving = None
+        self._offset = ((rw - cw) // 2, (rh - ch) // 2)     # canvas position in the window
 
     def window_size(self):
         return tuple(self.display.get_size())
@@ -204,23 +220,48 @@ class App:
     def top(self):
         return self.stack[-1] if self.stack else None
 
-    def push(self, screen):
-        self.stack.append(screen)
+    def _changing(self):
+        """The screen is about to change: remember what's there now, to fade it out."""
+        if self.config["animations"] and self.stack:
+            self._leaving = [self.canvas.real.copy(), FADE]
+        widgets.FOCUS.forget()
         self.input.reset()
 
+    def push(self, screen):
+        self._changing()
+        self.stack.append(screen)
+
     def pop(self):
+        self._changing()
         if self.stack:
             self.stack.pop().closed = True
-        self.input.reset()
         if self.stack:
             self.stack[-1].on_resume()
 
     def show(self, screen):
         """Close everything and show just this screen."""
+        self._changing()
         for scr in self.stack:
             scr.closed = True
         self.stack = [screen]
-        self.input.reset()
+
+    def act(self, a):
+        """A button press (or a tap on its prompt): the top screen decides, Start may open the quick menu."""
+        top = self.top
+        if not top:
+            return
+        self.last_input = self.t
+        if not self.playing:
+            self.sounds.for_action(a)
+        if a in ("start", "guide") and top.quick_menu:
+            self.push(QuickMenu(self))
+        else:
+            top.on_action(a)
+
+    def home(self):
+        """Close everything above the home screen."""
+        while len(self.stack) > 1:
+            self.pop()
 
     def toast(self, msg, secs=3.5):
         others = [t for t in self.toasts if t[0] != msg]        # no duplicates, at most three
@@ -353,12 +394,15 @@ class App:
         self.playing = Playing(self, game, proc, label)
         self.input.enabled = False
         self.push(self.playing)
+        self.sounds.close()             # leave the sound card to the emulator
 
     def game_finished(self, game, seconds, code):
         session, self.session, self.playing = self.session, None, None
         self.pop()
         self.input.enabled = True
         self.input.reset()
+        if self.config["menu_sounds"]:
+            self.sounds.open()
         pygame.event.clear()
         self.config.record_play(game.id, seconds)
         self.library.version += 1
@@ -383,27 +427,37 @@ class App:
     def hints_left(self, hints):
         return widgets.hints_left(self, hints)
 
-    def draw_hints(self, s, hints, left=None, y=None):
-        widgets.draw_hints(self, s, hints, left, y)
+    def draw_hints(self, s, hints):
+        widgets.draw_hints(self, s, hints)
 
     def draw_toasts(self, s, dt):
-        y = 24
-        for t in self.toasts:
+        """Notifications: a pill at the bottom centre, newest lowest."""
+        y = gfx.H - 128
+        for t in reversed(self.toasts):
             t[1] -= dt
             alpha = max(0.0, min(1.0, t[1] / 0.4))
-            words = gfx.text(t[0], 18, gfx.TEXT, max_w=min(720, gfx.W - 88))
-            r = pygame.Rect(0, 0, words.get_width() + 40, 46)
-            r.topright = (gfx.W - 24, y)
-            gfx.rrect(s, (30, 40, 70, int(235 * alpha)), r, 12)
-            if alpha < 1:
-                words = words.copy()
-                words.set_alpha(int(255 * alpha))
-            s.blit(words, words.get_rect(center=r.center))
-            y += 56
+            words = gfx.text(t[0], 18, gfx.TEXT, max_w=min(820, gfx.W - 160))
+            r = pygame.Rect(0, 0, words.get_width() + 92, 58)
+            r.midtop = (gfx.W // 2, y)
+            gfx.rrect(s, (*gfx.SHEET, int(250 * alpha)), r, 29)
+            gfx.disc(s, (*gfx.accent, int(255 * alpha)), (r.x + 29, r.centery), 22)
+            for k, bold in ((words, False), (gfx.text("R", 24, gfx.INK, True), True)):
+                if alpha < 1:
+                    k = k.copy()
+                    k.set_alpha(int(255 * alpha))
+                at = {"center": (r.x + 29, r.centery)} if bold else {"midleft": (r.x + 64, r.centery)}
+                s.blit(k, k.get_rect(**at))
+            y -= 66
         self.toasts = [t for t in self.toasts if t[1] > 0]
 
     # ------------------------------------------------------------ start and main loop
-    def start(self):
+    def start(self, splash=False):
+        """The first screen: setup, choosing a user, or straight home."""
+        self._first_screen()
+        if splash and self.config["animations"]:
+            self.stack.append(Splash(self))
+
+    def _first_screen(self):
         profiles = self.config.profiles
         if not self.has_rom_dir:
             self.push(Welcome(self))
@@ -459,8 +513,9 @@ class App:
     def _update_top(self, dt):
         top = self.top
         for a in self.input.update(dt):
-            top.on_action(a)
-        top.update(dt)
+            self.act(a)
+        if self.top is top:
+            top.update(dt)
 
     def handle_event(self, e):
         if e.type == pygame.QUIT:
@@ -470,6 +525,15 @@ class App:
             if not self.config["fullscreen"]:
                 self._layout()
                 self.config.data["window_size"] = list(self.window_size())
+            elif (e.x, e.y) != self.window_size():
+                self._open_display(True)        # docked, undocked or a new resolution: use all of it
+            return
+        if e.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+            self._touched(e)
+            return
+        if e.type == pygame.MOUSEWHEEL:
+            for _ in range(min(5, abs(e.y))):
+                self.act("up" if e.y > 0 else "down")
             return
         if e.type == pygame.KEYDOWN:
             if e.key == pygame.K_F11:
@@ -490,7 +554,21 @@ class App:
             top.on_event(e)
             for a in actions:
                 if self.top is top:
-                    top.on_action(a)
+                    self.act(a)
+
+    def _touched(self, e):
+        """Touchscreen (SDL reports it as a mouse) or a real mouse."""
+        if self.playing or (e.type != pygame.MOUSEMOTION and e.button != 1):
+            return
+        self.last_input = self.t
+        pos = ((e.pos[0] - self._offset[0]) / gfx.K, (e.pos[1] - self._offset[1]) / gfx.K)
+        if e.type == pygame.MOUSEBUTTONDOWN:
+            self.touch.down(pos)
+        elif e.type == pygame.MOUSEMOTION:
+            for a in self.touch.move(pos):
+                self.act(a)
+        elif self.touch.up(pos):
+            widgets.tap(pos)
 
     def _watch_updates(self):
         """While RetroHome stays open, look for a new version every few hours."""
@@ -521,25 +599,60 @@ class App:
         elif self.ra.events:
             self.push(Celebrate(self, self.ra.events.pop(0)))
 
+    def _accent(self):
+        """The highlight colour chosen in Settings (None: match the game)."""
+        return gfx.ACCENTS.get(self.config["accent"], gfx.ACCENTS["white"])[1]
+
+    def _light_room(self, dt):
+        """Ease the background towards the colour of whatever is on screen."""
+        f = 1 - math.exp(-dt * 5) if self.config["animations"] else 1.0
+        self._room_now = [a + (b - a) * f for a, b in zip(self._room_now, self.room, strict=True)]
+        # in few steps, so backgrounds can be cached
+        gfx.set_room([round(c / 6) * 6 for c in self._room_now], self._accent())
+
+    def room_background(self):
+        """Charcoal, with a hint of the game's colour from the top."""
+        def make():
+            top, low = ((*(int(b + c * f) for b, c in zip(gfx.BG, gfx.room, strict=True)), 255) for f in (0.05, 0.0))
+            return gfx.opaque(gfx.vgradient((gfx.W, gfx.H), top, low))
+        return self.images.once(("room", gfx.room, gfx.W, gfx.H), make)
+
+    def _watch_battery(self):
+        if self.t >= self._next_battery:
+            self._next_battery = self.t + 30
+            state = pygame.system.get_power_state()
+            self.battery = state if state and state.battery_percent is not None else None
+
     def render(self, dt):
         s = self.canvas
         first = next((i for i in range(len(self.stack) - 1, -1, -1) if self.stack[i].opaque), 0)
+        self._light_room(dt)
+        self._watch_battery()
         s.set_clip(None)
-        if self.canvas.real.get_size() != self.display.get_size():
-            self.display.fill(gfx.BG)       # bars around a very wide or tall window
-        s.blit(self.bg, (0, 0))
+        if s.real.get_size() != self.display.get_size():
+            self.display.fill((0, 0, 0))        # bars around a very wide or tall window
+        s.blit(self.room_background(), (0, 0))
         for scr in self.stack[first:]:
+            widgets.ZONES.clear()               # only the top screen can be tapped or has the focus
+            widgets.FOCUS.begin()
             self._guard(scr.draw, s)
             s.set_clip(None)
         if self.top:
+            widgets.FOCUS.finish(s, dt, self.config["animations"])
             self.draw_hints(s, self.top.hints())
+        if self._leaving:
+            picture, left = self._leaving
+            left -= dt
+            self._leaving = [picture, left] if left > 0 else None
+            picture.set_alpha(int(255 * max(0.0, left / FADE)))
+            s.real.blit(picture, (0, 0))
         self.draw_toasts(s, dt)
         pygame.display.flip()
 
 
 def main():
     app = App()
-    app.start()
+    app.start(splash=True)
     with contextlib.suppress(KeyboardInterrupt):
         app.loop()
     sys.exit(0)

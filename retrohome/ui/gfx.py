@@ -18,25 +18,62 @@ import pygame
 
 from .. import net
 from ..paths import cache_dir, resource
-from ..progression import AWARD_INFO, AWARD_MYTHIC, tier_style
+from ..progression import AWARD_INFO
 
 W, H = 1280, 800
 K = 1.0          # real pixels per logical pixel (set by the app from the window size)
 
 # ---- theme -------------------------------------------------------------
-BG = (6, 10, 24)
-BG2 = (14, 22, 48)
-PANEL = (255, 255, 255, 18)
-PANEL_HI = (255, 255, 255, 34)
-TEXT = (240, 243, 250)
-TEXT_DIM = (165, 175, 195)
-TEXT_FAINT = (110, 120, 140)
-ACCENT = (0, 112, 209)
-ACCENT_HI = (64, 160, 255)
+# The interface itself has no colour: white on near-black. Whatever colour there is comes from the games.
+BG = (11, 11, 13)
+TEXT = (245, 245, 246)
+TEXT_DIM = (182, 184, 190)
+TEXT_FAINT = (134, 137, 145)
+INK = (14, 14, 15)            # text on a light button
+LINE = (255, 255, 255, 26)
+TILE = (255, 255, 255, 24)    # cards: light glass over the game art
+PANEL = (255, 255, 255, 13)   # rows and boxes on a plain background
+PANEL_HI = (255, 255, 255, 30)
+SHEET = (22, 22, 25)          # dialogs and the quick menu
 GOLD = (240, 190, 60)
-GREEN = (70, 200, 120)
-RED = (230, 80, 80)
-INK = (10, 14, 30)            # text on a light button
+GREEN = (96, 200, 100)
+RED = (240, 96, 88)
+
+# Settings > Highlight colour. "" takes the colour of the game being looked at.
+ACCENTS = {"white": ("White", (245, 245, 246)), "green": ("Green", (74, 194, 96)),
+           "blue": ("Blue", (64, 150, 240)), "purple": ("Purple", (164, 108, 236)),
+           "red": ("Red", (236, 84, 84)), "orange": ("Orange", (240, 142, 48)), "teal": ("Teal", (36, 184, 176)),
+           "": ("Match the game", None)}
+DEFAULT_ROOM = (60, 64, 72)
+
+room = DEFAULT_ROOM           # colour of the game on screen, eased by App: a hint of it is in the background
+accent = ACCENTS["white"][1]  # focus, progress, switches
+
+
+def set_room(color, fixed_accent):
+    """Tint the background, and the highlight too unless it has a colour of its own."""
+    global room, accent
+    room = tuple(round(c) for c in color)
+    if fixed_accent:
+        accent = fixed_accent
+    else:
+        h, s, _ = colorsys.rgb_to_hsv(*(c / 255 for c in room))
+        accent = tuple(round(c * 255) for c in colorsys.hsv_to_rgb(h, min(0.6, s), 0.95))
+
+
+def vivid(surf):
+    """A picture's strongest colour (an average would be mud)."""
+    tiny = pygame.transform.smoothscale(_real(surf).convert_alpha(), (8, 8))
+    best, score = DEFAULT_ROOM, 0.12
+    for x in range(8):
+        for y in range(8):
+            c = tiny.get_at((x, y))
+            _, sat, val = colorsys.rgb_to_hsv(c.r / 255, c.g / 255, c.b / 255)
+            if sat * val > score:
+                best, score = (c.r, c.g, c.b), sat * val
+    top = max(best)
+    return tuple(c * 190 / top for c in best)
+
 
 SMOOTH = 4                    # shapes are drawn this many times larger, then scaled down
 MB = 1 << 20
@@ -202,17 +239,15 @@ _text_cache = OrderedDict()
 
 def font(size, bold=False):
     """Real-resolution font for a logical size."""
-    key = (size, bold)
-    f = _fonts.get(key)
+    f = _fonts.get((size, bold))
     if f is None:
         px = max(6, round(size * K))
-        path = resource("assets", "fonts", "Inter-SemiBold.ttf" if bold else "Inter-Regular.ttf")
         try:
-            f = pygame.font.Font(str(path), px)
+            f = pygame.font.Font(str(resource("assets", "fonts", f"Inter-{'SemiBold' if bold else 'Regular'}.ttf")), px)
         except (OSError, pygame.error):          # font files missing: pygame's own font still works
             f = pygame.font.Font(None, int(px * 1.3))
             f.set_bold(bold)
-        _fonts[key] = f
+        _fonts[size, bold] = f
     return f
 
 
@@ -363,20 +398,27 @@ def dim(dst, color):
         real.fill(tuple(int(c * a) for c in color[:3]), special_flags=pygame.BLEND_RGB_ADD)
 
 
-def glow_border(dst, rect, radius=14, t=0.0):
-    """The pulsing outline around whatever is selected."""
-    pulse = 0.65 + 0.35 * round(math.sin(t * 3.0) * 12) / 12      # few steps, so they can be cached
-    c = (int(255 * pulse), int(255 * pulse), 255)
-    rrect(dst, c, pygame.Rect(rect).inflate(8, 8), radius + 4, 3)
+def focus_ring(dst, rect, radius=6):
+    """What the player is on: a plain outline standing a little off the edge."""
+    rrect(dst, accent, pygame.Rect(rect).inflate(12, 12), radius + 5, 3)
 
 
-def progress_bar(dst, rect, frac, fg=ACCENT_HI, bg=(255, 255, 255, 40), radius=None):
+def hairline(dst, a, b):
+    """A one-pixel divider, horizontal or vertical."""
+    t, k = _target(dst)
+    (x0, y0), (x1, y1) = _sp(a, k), _sp(b, k)
+    w = max(1, round(k))
+    t.fill((28, 28, 30), (x0, y0, max(w, x1 - x0), max(w, y1 - y0)), special_flags=pygame.BLEND_RGB_ADD)
+
+
+def progress_bar(dst, rect, frac, fg=None, bg=(255, 255, 255, 40), radius=None):
+    """fg defaults to the highlight colour."""
     rect = pygame.Rect(rect)
     radius = rect.h // 2 if radius is None else radius
     rrect(dst, bg, rect, radius)
     frac = max(0.0, min(1.0, frac))
     if frac > 0:
-        rrect(dst, fg, (rect.x, rect.y, max(rect.h, int(rect.w * frac)), rect.h), radius)
+        rrect(dst, fg or accent, (rect.x, rect.y, max(rect.h, int(rect.w * frac)), rect.h), radius)
 
 
 def _grad(size, a, b, vertical):
@@ -442,6 +484,24 @@ def blur(surf, factor=14):
     small = pygame.transform.smoothscale(real, (max(1, w // f), max(1, h // f)))
     small = pygame.transform.smoothscale(small, (max(1, w // max(1, f // 2)), max(1, h // max(1, f // 2))))
     return Layer(pygame.transform.smoothscale(small, (w, h)), k)
+
+
+def pixels(surf, box_w, box_h):
+    """cover(), but old games keep their crisp square pixels instead of turning to mush: scale up by a
+    whole number without smoothing, then a little down to the exact size."""
+    real = _real(surf)
+    w, h = real.get_size()
+    if w > 640:                 # modern enough: nothing to keep crisp
+        return cover(surf, box_w, box_h)
+    out = layer((box_w, box_h))
+    tw, th = out.real.get_size()
+    scale = max(tw / w, th / h)
+    n = max(1, math.ceil(scale))
+    cw, ch = min(w, math.ceil(tw / scale)), min(h, math.ceil(th / scale))       # the part that's visible
+    part = real.subsurface(((w - cw) // 2, (h - ch) // 2, cw, ch))
+    big = pygame.transform.scale(part, (cw * n, ch * n))
+    out.real.blit(pygame.transform.smoothscale(big, (tw, th)), (0, 0))
+    return out
 
 
 def opaque(surf):
@@ -536,25 +596,17 @@ def placeholder(game, size):
 
 
 # ---- level badges & award emblems -------------------------------------------
-def hue(t, s=0.75, v=1.0):
-    return tuple(int(c * 255) for c in colorsys.hsv_to_rgb(t % 1.0, s, v))
-
-
 def level_badge(dst, center, level, size=48, number=True):
     """Level crest: insignia every 5 levels, colour every 20, frame every 100 (see badges.py)."""
     from .badges import draw_badge
     draw_badge(dst, center, level, size, number)
 
 
-def award_emblem(dst, center, award, size=28, t=0.0):
-    """Small emblem for a game award (Mythic / Platinum). Mythic's colours drift with t."""
+def award_emblem(dst, center, award, size=28):
+    """Small emblem for a game award: gold for Mythic, silver for Platinum."""
     info = AWARD_INFO.get(award)
     if not info:
         return
-    c1, c2, step = info["color"], info["color2"], 0
-    if award == AWARD_MYTHIC:
-        step = int(t * 12) % 60
-        c1, c2 = hue(step / 60 + 0.85, 0.55, 1.0), hue(step / 60 + 0.35, 0.6, 0.9)
 
     def paint(big, side):
         mid = r = side / 2
@@ -562,11 +614,7 @@ def award_emblem(dst, center, award, size=28, t=0.0):
         for i in range(10):
             a, rr = math.radians(-90 + i * 36), r if i % 2 == 0 else r * 0.62
             star.append((mid + rr * math.cos(a), mid + rr * math.sin(a)))
-        draw.circle(big, c2, (mid, mid), r * 0.96)
-        draw.polygon(big, c1, star)
+        draw.circle(big, info["color2"], (mid, mid), r * 0.96)
+        draw.polygon(big, info["color"], star)
         draw.circle(big, (255, 255, 255), (mid, mid), r * 0.22)
-    sprite(dst, ("award", award, step), center, max(4, size), paint)
-
-
-def tier_bar_color(level):
-    return tier_style(level)["colors"][2]
+    sprite(dst, ("award", award), center, max(4, size), paint)

@@ -33,8 +33,10 @@ def self_test():
     from retrohome.paths import resource
     from retrohome.ui.app import App
     from retrohome.ui.screens.browser_host import browser_available
-    for part in (certifi.where(), resource("assets", "icon.png"), resource("assets", "fonts", "Inter-Regular.ttf"),
-                 resource("assets", "fonts", "Inter-SemiBold.ttf"), resource("assets", "sounds", "pulse-rare.ogg")):
+    fonts = ("OpenSans-Light", "OpenSans-Regular", "OpenSans-SemiBold",
+             "Inter-Regular", "Inter-SemiBold", "Phosphor-Fill")
+    for part in (certifi.where(), resource("assets", "icon.png"), resource("assets", "sounds", "pulse-rare.ogg"),
+                 *(resource("assets", "fonts", f"{name}.ttf") for name in fonts)):
         assert os.path.isfile(part), f"missing from this build: {part}"
     app = App()
     app.start(splash=True)

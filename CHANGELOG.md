@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0 — 2026-12-30
+**RA Library**
+- Browse it like a store: shelves with new sets, every console, and the biggest sets for each console
+- Every game has its own page with pictures, achievements, release year, genre and how long it takes, and a
+  **Download** button that opens the browser so you can find the file. Games you already have say **Play**
+
+**Every screen redesigned to match the home screen**
+- The library is a grid of tiles with your consoles along the top
+- Profile: your picture and level on top, then your numbers, recently played games and trophies
+- Achievements: the game and your progress on the left, the list on the right
+- The quick menu and in-game menu are a bar of buttons along the bottom. The in-game menu also shows the
+  achievements most players get next
+
+**Cleaner look**
+- A lighter typeface and a new set of icons
+- Screenshots from old consoles are smoothed and blend into the background instead of showing as big blocks
+- Game tiles are filled with art from edge to edge
+
 ## 1.3.0 — 2026-12-30
 - **New home screen:** a small row of games on top, and the selected game fills the rest with its art, its own
   logo, Play and how far you are. Press down to go into a game's page and on to the cards

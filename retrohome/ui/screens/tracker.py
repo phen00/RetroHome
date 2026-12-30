@@ -4,7 +4,7 @@ from .. import gfx
 from ..screen import Screen
 from ..widgets import list_rows, move, tabs
 from .achievements import Achievements
-from .common import badge, draw_icon_slot, fmt_int, url_image
+from .common import badge, day, draw_icon_slot, header, url_image
 
 TABS = ["Recently unlocked", "In progress", "Completed"]
 
@@ -55,22 +55,14 @@ class Tracker(Screen):
 
     def draw(self, s):
         ra = self.app.ra
-        gfx.blit_text(s, "Achievement Tracker", (60, 40), 34, gfx.TEXT, True)
-        if ra.profile:
-            p = ra.profile
-            right = gfx.W - 60
-            draw_icon_slot(s, (right - 48, 34, 48, 48),
-                           url_image(self.app, media_url(p.get("UserPic", "")), 48, circle=True), 24)
-            gfx.blit_text(s, p.get("User", ""), (right - 64, 36), 20, gfx.TEXT, True, anchor="topright")
-            gfx.blit_text(s, f"{fmt_int(p.get('TotalPoints', 0))} pts", (right - 64, 62), 16, gfx.TEXT_DIM,
-                          anchor="topright")
-        tabs(s, TABS, self.tab, 98, x=60, on_tap=self._show_tab)
+        header(self.app, s, "Achievement tracker")
+        tabs(s, TABS, self.tab, 78, x=60, size=19, on_tap=self._show_tab)
         items = self._items()
         if not items:
-            gfx.blit_text(s, "Loading…" if ra.loading else ra.error or "Nothing here yet.", (60, 180), 20,
+            gfx.blit_text(s, "Loading…" if ra.loading else ra.error or "Nothing here yet.", (60, 160), 20,
                           gfx.TEXT_FAINT)
             return
-        for i, r in list_rows(self, s, len(items), 160, 80):
+        for i, r in list_rows(self, s, len(items), 134, 82):
             (self._unlock_row if self.tab == 0 else self._game_row)(s, r, items[i])
 
     def _unlock_row(self, s, r, it):
@@ -78,10 +70,10 @@ class Tracker(Screen):
         w = r.w - 80 - 340
         gfx.blit_text(s, it.get("Title", ""), (r.x + 80, r.y + 10), 19, gfx.TEXT, True, max_w=w)
         gfx.blit_text(s, it.get("Description", ""), (r.x + 80, r.y + 38), 15, gfx.TEXT_DIM, max_w=w)
-        hc = " · HC" if str(it.get("HardcoreMode")).lower() in ("1", "true") else ""
+        hc = ", hardcore" if str(it.get("HardcoreMode")).lower() in ("1", "true") else ""
         gfx.blit_text(s, f"{it.get('Points', 0)} pts{hc}", (r.right - 20, r.y + 10), 17, gfx.TEXT_DIM, True,
                       anchor="topright")
-        gfx.blit_text(s, f"{it.get('GameTitle', '')}  ·  {str(it.get('Date', ''))[:10]}", (r.right - 20, r.y + 40), 14,
+        gfx.blit_text(s, f"{it.get('GameTitle', '')}, {day(it.get('Date', ''))}", (r.right - 20, r.y + 40), 14,
                       gfx.TEXT_DIM, anchor="topright", max_w=320)
 
     def _game_row(self, s, r, it):

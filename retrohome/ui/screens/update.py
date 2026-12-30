@@ -102,7 +102,7 @@ class UpdatePrompt(Screen):
         box.center = (gfx.W // 2, gfx.H // 2)
         panel(s, box)
         gfx.blit_text(s, "Update available", (box.x + 36, box.y + 28), 17, gfx.accent, True)
-        gfx.blit_text(s, f"RetroHome {self.info['version']}", (box.x + 36, box.y + 54), 32, gfx.TEXT, True)
+        gfx.blit_text(s, f"RetroHome {self.info['version']}", (box.x + 36, box.y + 54), 32, gfx.TEXT)
         gfx.blit_text(s, f"You have {__version__}", (box.right - 36, box.y + 66), 16, gfx.TEXT_DIM, anchor="topright")
         lines = self.lines
         area = pygame.Rect(box.x + 36, box.y + 112, BOX_W - 72, BOX_H - 210)
@@ -179,7 +179,7 @@ class Updating(Screen):
 
     def draw(self, s):
         cx, cy = gfx.W // 2, gfx.H // 2
-        gfx.blit_text(s, f"Updating to RetroHome {self.info['version']}", (cx, cy - 80), 30, gfx.TEXT, True,
+        gfx.blit_text(s, f"Updating to RetroHome {self.info['version']}", (cx, cy - 80), 30, gfx.TEXT,
                       anchor="center")
         if self.state == "error":
             for i, ln in enumerate(gfx.wrap(self.error, 18, 800, max_lines=4)):

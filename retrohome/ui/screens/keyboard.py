@@ -98,7 +98,7 @@ class Keyboard(Screen):
 
     def draw(self, s):
         gfx.dim(s, (*gfx.BG, 244))       # nearly solid: nothing behind the keys to read around
-        gfx.blit_text(s, self.title, (gfx.W // 2, 90), 30, gfx.TEXT, True, anchor="center")
+        gfx.blit_text(s, self.title, (gfx.W // 2, 90), 30, gfx.TEXT, anchor="center")
         if self.hint:
             gfx.blit_text(s, self.hint, (gfx.W // 2, 128), 18, gfx.TEXT_DIM, anchor="center", max_w=1000)
         field = pygame.Rect(140, 160, gfx.W - 280, 64)

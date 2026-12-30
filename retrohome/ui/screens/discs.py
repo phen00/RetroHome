@@ -55,7 +55,7 @@ class DiscPicker(Screen):
         bx, by = box[0], box[1]
         s.blit(tile_surface(self.app, self.game, 80, 12), (bx + 30, by + 28))
         gfx.blit_text(s, "Choose a disc", (bx + 128, by + 34), 16, gfx.TEXT_DIM, True)
-        gfx.blit_text(s, self.game.display_title, (bx + 128, by + 56), 28, gfx.TEXT, True, max_w=560)
+        gfx.blit_text(s, self.game.display_title, (bx + 128, by + 56), 28, gfx.TEXT, max_w=560)
         y = by + 130
         for i, (label, detail, _) in enumerate(self.options):
             row_box(s, (bx + 30, y, 660, 56), i == self.sel)

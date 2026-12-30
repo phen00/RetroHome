@@ -189,7 +189,7 @@ class Artwork:
         try:
             if self._libretro(game, "Named_Boxarts", dest):
                 return dest
-            if self.ra_boxart:
+            if self.ra_boxart and not game.extra.get("icon"):       # the RA Library shows its icon instead
                 url = self.ra_boxart(game)
                 if url and net.download_image(url, dest):
                     return dest
@@ -239,6 +239,17 @@ class Artwork:
         self.tasks.submit(self._fetch_shots, game, callback=lambda r: self.shots.__setitem__(game.id, r),
                           error=lambda e: self.shots.pop(game.id, None))
         return []
+
+    def pictures(self, game):
+        """Everything there is to look at, for the game's page: screenshots, title screen, box."""
+        if self.shots.get(game.id) == "pending" or not isinstance(self.shots.get(game.id), list):
+            self.screenshots(game)
+        folder, prefix = self.shot_dir / game.system.folder, _safe(game.file_name) + "__"
+        cached = sorted(p for p in folder.iterdir() if p.name.startswith(prefix)) if folder.is_dir() else []
+        cached.sort(key=lambda p: p.stem[len(prefix):] not in PLAYING)
+        box = self.get(game)
+        return [*self._local(game, self._local_dirs(game, "fanart", "screenshots", "titlescreens"), many=True), *cached,
+                *([box] if box else [])]
 
     def _fetch_shots(self, game):
         folder = self.shot_dir / game.system.folder

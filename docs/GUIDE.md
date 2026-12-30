@@ -252,17 +252,17 @@ choice. Games that already have an `.m3u` playlist work the same as before.
 
 ## RetroAchievements Library
 
-The **RA Library** tab (second on the home bar when you're signed in to RetroAchievements) lists
-every console RetroAchievements supports, then every game with achievements on it, marking the
-ones already in your library and your progress. On a game: **A** opens it in RetroHome's browser,
-**X** shows its achievements, **Y** filters (all / not in library / in library), left/right
-jump between letters.
+The **RA Library** tab (second on the home bar when you're signed in to RetroAchievements) works like a
+store. Its shelves are the newest achievement sets, every console, and the biggest sets for each console
+(the ones you have games for come first). **See all** at the end of a shelf lists every game on that
+console: **Y** filters (all / not in library / in library) and LB/RB jump between letters.
 
-To find a game without knowing its console, press **Y** on the console screen and type part of its
-name ("fire emblem"). RetroHome searches every console's list (each is cached for a week, so the
-first search takes a little longer) and shows every match with its console beside it. **A** gets
-the game, or plays it if it's already in your library; **X** shows its achievements; **Y** searches
-again.
+A game's page has its pictures, its achievements and its details. **Download** opens it in RetroHome's
+browser, where you find the file yourself; if it's already in your library the button says **Play**.
+Tiles with a small play button are games you have.
+
+Press **Y** on the shelves to search every console at once ("fire emblem"). Each console's list is cached
+for a week, so the first search takes a little longer.
 
 The browser opens on the game's RetroAchievements page; *Supported files* (or X on the pad)
 shows the exact ROM versions that work with its achievements. Anything you download is
@@ -280,10 +280,13 @@ Home/PS button closes the browser.
 
 ## Box art and backgrounds
 
-While you browse, the background slowly rotates through screenshots and title screens of the
-selected game (from libretro-thumbnails, RetroAchievements, and any media you scraped with
-ES-DE). Turn off *Settings → Screen and sound → Game
-screenshots* to get the blurred box art instead.
+While you browse, the background slowly rotates through screenshots of the selected game (from
+libretro-thumbnails, RetroAchievements, and any media you scraped). Small screenshots from old consoles
+are smoothed and fade into their own colours. Turn off *Settings → Screen and sound → Game screenshots*
+to get just the colours of the box art.
+
+Tiles are square. Boxes that are nearly square are cropped to fill them; for very wide or tall ones the
+game's RetroAchievements icon is used.
 
 Box art is looked up in this order, then cached:
 1. Media you already scraped with EmuDeck / ES-DE (`Emulation/tools/downloaded_media/<system>/covers`).
@@ -318,3 +321,7 @@ it tells you to download the update instead.)
   (your RA key is stored here in plain text), with the last good copy in `config.backup.json`.
 * Cache (art, RA game lists): `%LOCALAPPDATA%\RetroHome\cache` or `~/.cache/retrohome`.
 * Steam Deck log: `retrohome.log` next to `RetroHome.sh`.
+
+## Fonts and icons
+
+Open Sans and Inter (SIL Open Font License) and Phosphor icons (MIT). The licences are in `assets/fonts`.

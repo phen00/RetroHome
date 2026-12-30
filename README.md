@@ -65,9 +65,10 @@ Close a game and get a proper debrief: every achievement you unlocked, the XP yo
 progress in that game, and your XP bar filling up as you level, just like your favourite shooters.
 
 ### 📚 Discover new games
-- Browse **every console and every game on RetroAchievements**, right from your couch
+- Browse **every console and every game on RetroAchievements** like a store, right from your couch
+- Every game has a page with **pictures, achievements and how long it takes to beat**
 - **Search every console at once**, and see the newest achievement sets on the home screen
-- Open any game in the **built-in browser**. Downloads are **unpacked and filed into the right
+- **Download** opens the built-in browser so you can find the file. Downloads are **unpacked and filed into the right
   folder automatically**, ready to play.
 
 ### 👥 Made for sharing

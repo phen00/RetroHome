@@ -5,6 +5,7 @@ import pygame
 
 from ...retroach import badge_url
 from .. import gfx
+from ..widgets import MARGIN
 
 
 def ago(ts):
@@ -39,19 +40,28 @@ def fmt_hours(secs):
     return f"{m}m" if m else "<1m" if secs else "0m"
 
 
-def tile_surface(app, game, size, radius=14):
-    """Square game tile. A box that isn't square loses a sliver at its long ends and stands on a dark,
-    blurred copy of itself, so the whole tile is art but nobody's title is cut off."""
+def tile_surface(app, game, size, radius=14, fetch=True):
+    """Square game tile, art from edge to edge. A box that is nearly square is cropped to one. The long ones
+    would lose half their title that way: for those it's the game's square RetroAchievements icon, and
+    without one the end of the box that has the title."""
+    icon = game.extra.get("icon") or game.extra.get("ra_icon")
+
     def make(im):
-        base = gfx.blur(gfx.cover(im, size, size), 10)
-        gfx.dim(base, (0, 0, 0, 110))
         w, h = im.get_size()
-        k = size * min(1.1, max(w, h) / min(w, h)) / max(w, h)
-        art = gfx.scale_to(im, (w * k, h * k))
-        base.blit(art, art.get_rect(center=(size / 2, size / 2)))
-        return gfx.round_corners(base, radius)
-    art = app.artwork.get(game) if app.artwork else None
-    tile = art and app.images.derive(("tile", size, radius), art, make)
+        if h > w * 1.12:                                # tall: the title is nearly always at the top
+            im = im.subsurface((0, 0, w, w))
+        return gfx.round_corners(gfx.cover(im, size, size), radius)
+
+    def fits(im):
+        w, h = im.get_size()
+        return gfx.layer((2 if 0.66 < w / h < 1.25 else 1, 1))
+    art = app.artwork.get(game, fetch=fetch) if app.artwork else None
+    shape = art and app.images.derive(("shape",), art, fits)
+    tile = None
+    if icon and (not art or (shape and shape.get_width() == 1)):
+        tile = url_image(app, icon, size, radius=radius)
+    if not tile and art:
+        tile = app.images.derive(("tile", size, radius), art, make)
     return tile or app.images.once(("placeholder", size, radius, game.id, game.display_title),
                                    lambda: gfx.round_corners(gfx.placeholder(game, (size, size)), radius))
 
@@ -81,6 +91,18 @@ def box_in(app, s, game, cell):
     return r
 
 
+def header(app, s, title, sub="", right=True):
+    """A screen's title, and the battery and clock across from it. Returns y below it."""
+    edge = gfx.W - MARGIN
+    if right:
+        clock = gfx.blit_text(s, time.strftime("%H:%M"), (edge, 46), 23, gfx.TEXT, anchor="midright")
+        edge = battery(app, s, clock.x - 26, 46) - 30
+    gfx.blit_text(s, title, (MARGIN, 46), 34, gfx.TEXT, anchor="midleft", max_w=edge - MARGIN)
+    if sub:
+        gfx.blit_text(s, sub, (MARGIN, 84), 17, gfx.TEXT_DIM, anchor="midleft", max_w=gfx.W - 2 * MARGIN)
+    return 116 if sub else 96
+
+
 def day(stamp):
     """'2026-12-30 18:05:04' -> '30 Dec 2026'"""
     try:
@@ -96,7 +118,8 @@ def url_image(app, url, size, circle=False, radius=8, grey=False):
         return None
 
     def make(im):
-        out = gfx.scale_to(im, (size, size))
+        big = size * gfx.K > im.get_width() * 1.3
+        out = gfx.redraw(im, (size, size)) if big else gfx.scale_to(im, (size, size))
         if grey:
             out = gfx.grayscale(out)
         return gfx.round_corners(out, size // 2 if circle else radius)
@@ -125,7 +148,7 @@ def blurred_art(app, s, game):
     """The game's box art, blurred, behind the whole screen."""
     art = app.artwork.get(game, fetch=False) if app.artwork else None
     bg = art and app.images.derive(("blurbg", gfx.W, gfx.H), art,
-                                   lambda im: gfx.blur(gfx.cover(im, gfx.W, gfx.H), 60))
+                                   lambda im: gfx.ambient(im, gfx.W, gfx.H, 0.6))
     if bg:
         s.blit(bg, (0, 0))
 

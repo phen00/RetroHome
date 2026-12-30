@@ -34,12 +34,17 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     for _ in range(4):
         d.press("rb", "down", "up")
     d.press("b", "up", "up", "up", "right", "a", "a")
-    assert d.screen == "ConsoleList"
+    assert d.screen == "Store"
     d.settle()
     d.press("right", "left", "a")
+    assert d.screen == "GamePage"
+    d.settle()
+    d.press("down", "right", "a")
+    assert d.screen == "PictureViewer"
+    d.press("right", "b", "down", "right", "down", "b", "b", "down", "a")       # on to the shelf of consoles
     assert d.screen == "GameList"
     d.settle()
-    d.press("down", "right", "left", "y", "y", "y", "x", "b", "b", "b")
+    d.press("down", "right", "left", "y", "y", "y", "rb", "lb", "b", "b")
     assert d.screen == "Home"
 
 
@@ -128,7 +133,7 @@ def test_quick_menu(make_app, roms):
     d.press("y", "guide")                           # over another screen, with the Xbox / PS button
     assert d.screen == "QuickMenu"
     menu = d.app.top
-    labels = [i[0] for i in menu.items]
+    labels = [name for _, name, _ in menu.items]
     menu.sel = labels.index("Settings")
     d.press("a")
     assert [type(x).__name__ for x in d.app.stack] == ["Home", "Settings"]
@@ -304,7 +309,7 @@ def test_backdrop_settles_at_every_scale(make_app, roms):
     for size in ((1280, 800), (1366, 768), (3840, 2160)):
         d = make_app(roms, size=size)
         home = d.app.top
-        d.settle(until=lambda home=home: home.hero and home.hero_fade >= 1)
+        d.settle(until=lambda home=home: home.back.now and home.back.fade >= 1)
 
 
 def test_only_games_with_achievements_until_switched_on(make_app, roms):
@@ -329,7 +334,7 @@ def test_empty_library_offers_the_ra_library(make_app, tmp_path):
     d = make_app(tmp_path / "roms")
     assert [c[0] for c in d.app.top.cats] == ["home", "ralib"]
     d.press("a")
-    assert d.screen == "ConsoleList"
+    assert d.screen == "Store"
 
 
 def test_search_every_console(make_app, roms):
@@ -350,6 +355,111 @@ def test_search_every_console(make_app, roms):
 
 def launch_with(d, monkeypatch, *code):
     monkeypatch.setattr(d.app.emus, "resolve", lambda game, path=None: ([sys.executable, "-c", *code], "Fake emulator"))
+
+
+def test_shop_window(make_app, roms):
+    """Shelves: what's new, the consoles, and the biggest sets of each console."""
+    d = make_app(roms)
+    d.press("rb", "a")
+    shop = d.app.top
+    d.settle(until=lambda: shop.shelves and shop.shelves[0].games)
+    assert [x.title for x in shop.shelves[:2]] == ["New on RetroAchievements", "Consoles"]
+    assert [g.display_title for g in shop.shelves[0].games] == ["Chrono Trigger", "Fire Emblem"]
+    snes = next(i for i, x in enumerate(shop.shelves) if x.title == "SNES/Super Famicom" and x.console)
+    d.press(*["down"] * snes)
+    d.settle(until=lambda: shop.shelves[snes].games)
+    names = [g.display_title for g in shop.shelves[snes].games]
+    assert "Fire Emblem: Monshou no Nazo" in names and not any("Flames" in n for n in names)    # no hacks
+    d.press(*["right"] * (len(names) + 3), "a")     # the end of the shelf: see all
+    assert d.screen == "GameList"
+    assert d.app.top.console["ID"] == 3
+
+
+def test_a_games_page_offers_play_or_download(make_app, roms, monkeypatch):
+    from retrohome.ui.screens import store
+    d = make_app(roms)
+    app, got = d.app, []
+    monkeypatch.setattr(store, "get_game", lambda app, gid, title, folder, console: got.append((gid, title, folder)))
+    mine = next(g for g in app.library.all if g.ra_game_id == 319)
+    assert store.store_game(app, 319, "Chrono Trigger", 3) is mine
+    other = store.store_game(app, 820, "~Homebrew~ Fire Emblem", 5, "Game Boy Advance", "/Images/820.png", 60)
+    assert not store.owned(other) and store.store_game(app, 820, "again", 5) is other
+    for game, word, buttons in ((mine, "Play", 3), (other, "Download", 2)):
+        app.push(store.GamePage(app, game))
+        d.settle(until=lambda: len(app.top.sections) == 3)
+        assert len(app.top.buttons) == buttons, word
+        assert [x[0] for x in app.top.sections] == ["Pictures", "Achievements", "About"]
+        d.press("a", "down", "down", "a")
+        assert d.screen == "Achievements"
+        d.press("b", "b")
+        assert app.top.row == 0
+        d.press("b")
+    assert got == [(319, mine.display_title, ""), (820, "Fire Emblem", "gba")]
+    app.library.by_ra[820] = mine                   # it has been downloaded meanwhile
+    app.push(store.GamePage(app, other))
+    d.step()
+    assert app.top.game is mine and "x" in app.top.buttons
+
+
+def test_quick_menu_cards(make_app, roms):
+    d = make_app(roms)
+    d.settle(until=lambda: d.app.friends.loaded)
+    d.press("start", "up")
+    menu = d.app.top
+    assert menu.up and menu.cards
+    d.press("left", "right", "left", "a")
+    assert d.screen == "Profile"
+
+
+def test_profile_overview(make_app, roms):
+    """Down from the tabs to what you played, then to the trophies, and A opens a game."""
+    from retrohome.ui.screens.profile import Profile
+    d = make_app(roms)
+    d.app.push(Profile(d.app))
+    d.settle(secs=1)
+    page = d.app.top
+    d.press("down", "right", "left", "down", "right", "up", "up")
+    assert d.app.top is page
+    d.press("rb", "rb", "rb", "rb", "b")
+    assert d.screen == "Home"
+
+
+def test_type_and_icons_are_all_there(make_app, roms):
+    """Every icon is in the bundled font, and symbols the main typeface lacks come from the other one."""
+    from retrohome.ui import gfx, icons
+    make_app(roms)
+    names = [v for k, v in vars(icons).items() if isinstance(v, str) and len(v) == 1]
+    font = gfx.font(20, family="icons")
+    assert len(names) == 20 and None not in [m for n in names for m in font.metrics(n)]
+    for ch in "→✓✗✕○△□↑é…×":
+        assert None not in gfx._font_for(ch, 20, False).metrics(ch), ch
+
+
+def test_tiles_are_filled_with_art(make_app, roms, tmp_path):
+    """Nearly square boxes are cropped; long ones make way for the game's square icon."""
+    import pygame
+
+    from retrohome.ui.screens.common import tile_surface
+    d = make_app(roms)
+    game = d.app.library.all[0]
+    icon = tmp_path / "icon.png"
+    im = pygame.Surface((96, 96))
+    im.fill((30, 30, 200))
+    pygame.image.save(im, str(icon))
+    d.app.images.url_path = lambda url: icon
+    game.extra["ra_icon"] = "x"
+
+    def look(at):
+        c = tile_surface(d.app, game, 100).real.get_at(at)
+        return "box" if c.r > 180 > c.b else "icon" if c.b > 180 > c.r else "neither"
+    for size, what in (((300, 270), "box"), ((400, 280), "icon"), ((200, 280), "box")):
+        path = tmp_path / f"{size[0]}.png"
+        im = pygame.Surface(size)
+        im.fill((200, 30, 30))
+        pygame.image.save(im, str(path))
+        d.app.artwork.get = lambda g, fetch=True, path=path: path
+        d.settle(until=lambda what=what: look((50, 50)) == what)
+        assert look((3, 50)) == look((50, 97)) == what
 
 
 def test_play_then_session_report(make_app, roms, web, monkeypatch):
@@ -653,12 +763,14 @@ def test_damaged_settings_are_mentioned(make_app, roms):
 
 def test_every_action_on_every_screen_is_safe(make_app, roms):
     """Mash every button on the main screens: nothing may crash."""
-    from retrohome.ui.screens import achievements, library_grid, newsets, profile, ralib, settings, tracker, users
+    from retrohome.ui.screens import achievements, library_grid, profile, settings, store, tracker, users
     d = make_app(roms)
     d.app.quit = lambda: None
     home = d.app.stack[:]
     makers = [lambda: achievements.Achievements(d.app, ra_id=319), lambda: library_grid.LibraryGrid(d.app),
-              lambda: newsets.NewSetsScreen(d.app), lambda: profile.Profile(d.app), lambda: ralib.ConsoleList(d.app),
+              lambda: store.NewSetsScreen(d.app), lambda: profile.Profile(d.app), lambda: store.Store(d.app),
+              lambda: store.GameList(d.app, {"ID": 3, "Name": "SNES"}),
+              lambda: store.GamePage(d.app, d.app.library.all[0]),
               lambda: tracker.Tracker(d.app), lambda: users.UserSelect(d.app, switching=True),
               lambda: settings.Settings(d.app), lambda: users.ManageUser(d.app, d.app.config.active_id)]
     for make in makers:

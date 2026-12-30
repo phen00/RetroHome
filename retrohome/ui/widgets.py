@@ -4,7 +4,7 @@ import math
 import pygame
 
 from ..padstyle import label
-from . import gfx
+from . import gfx, icons
 
 MARGIN = 60             # left and right edge of most screens
 HINT_SIZE = 15          # button-prompt text
@@ -45,7 +45,7 @@ class Focus:
 FOCUS = Focus()
 
 
-def focus(rect, radius=6):
+def focus(rect, radius=12):
     FOCUS.target = (pygame.Rect(rect), radius)
 
 
@@ -105,15 +105,18 @@ class Touch:
 # ---------------------------------------------------------------- boxes and lists
 def panel(s, box):
     """The sheet dialogs sit on."""
-    gfx.rrect(s, gfx.SHEET, box, 8)
-    gfx.rrect(s, gfx.LINE, box, 8, 1)
+    gfx.rrect(s, gfx.SHEET, box, 20)
+    gfx.rrect(s, gfx.LINE, box, 20, 1)
 
 
-def row_box(s, r, selected, radius=6):
-    """Light up one row of a list if it's the selected one; the others need no box."""
+def row_box(s, r, selected, radius=12):
+    """One row of a list: a hairline under it, and glass behind the selected one."""
+    r = pygame.Rect(r)
     if selected:
-        gfx.rrect(s, gfx.PANEL_HI, r, radius)
+        gfx.card(s, r, True, radius)
         focus(r, radius)
+    else:
+        gfx.rrect(s, (255, 255, 255, 18), (r.x + radius, r.bottom + 4, r.w - 2 * radius, 1), 0)
 
 
 def list_window(scr, n, visible):
@@ -138,11 +141,12 @@ def tap_row(scr, i):
     return tapped
 
 
-def list_rows(scr, s, n, y0, row_h, gap=8, radius=6, margin=MARGIN, bottom=60):
+def list_rows(scr, s, n, y0, row_h, gap=10, radius=12, margin=MARGIN, bottom=60, left=None):
     """Draw a scrolling list's highlight and yield (index, rect) for each visible one."""
     shown = list_window(scr, n, (gfx.H - bottom - y0) // row_h)
     for i in shown:
-        r = pygame.Rect(margin, y0 + (i - scr.scroll) * row_h, gfx.W - 2 * margin, row_h - gap)
+        x = margin if left is None else left
+        r = pygame.Rect(x, y0 + (i - scr.scroll) * row_h, gfx.W - margin - x, row_h - gap)
         row_box(s, r, i == scr.sel, radius)
         zone(r, tap_row(scr, i))
         yield i, r
@@ -160,8 +164,8 @@ def move(sel, a, n, page=10):
     return max(0, min(n - 1, sel + step))
 
 
-def tabs(s, labels, active, y, x=None, right=None, size=18, h=38, gap=12, on_tap=None):
-    """A row of tabs starting at x, or ending at right; the active one is lit."""
+def tabs(s, labels, active, y, x=None, right=None, size=20, h=38, gap=14, on_tap=None):
+    """A row of tabs starting at x, or ending at right; the active one is bright and bold."""
     widths = [gfx.measure(t, size, True)[0] + 20 for t in labels]
     if x is None:
         x = right - sum(widths) - gap * (len(labels) - 1) + 10
@@ -169,9 +173,7 @@ def tabs(s, labels, active, y, x=None, right=None, size=18, h=38, gap=12, on_tap
         x -= 10
     for i, (t, w) in enumerate(zip(labels, widths, strict=True)):
         r = pygame.Rect(x, y, w, h)
-        gfx.blit_text(s, t, r.center, size, gfx.TEXT if i == active else gfx.TEXT_FAINT, True, anchor="center")
-        if i == active:
-            gfx.rrect(s, gfx.accent, (r.x + 10, r.bottom - 3, r.w - 20, 3), 1)
+        gfx.blit_text(s, t, r.center, size, gfx.TEXT if i == active else gfx.TEXT_DIM, i == active, anchor="center")
         if on_tap:
             zone(r, lambda i=i: on_tap(i))
         x += w + gap
@@ -185,10 +187,7 @@ def button_row(scr, s, options, right, y, h=46):
         x -= w
         r = pygame.Rect(x, y, w, h)
         on = i == scr.sel
-        gfx.rrect(s, gfx.PANEL_HI if on else gfx.PANEL, r, 4)
-        gfx.blit_text(s, options[i][0], r.center, 19, gfx.TEXT, True, anchor="center")
-        if on:
-            focus(r, 4)
+        pill(s, r, options[i][0], on)
 
         def tapped(i=i):
             scr.sel = i
@@ -197,11 +196,100 @@ def button_row(scr, s, options, right, y, h=46):
         x -= 20
 
 
+def pill(s, r, words, on, size=20):
+    """A round-ended button: glass over whatever is behind it, solid when it's selected."""
+    r = pygame.Rect(r)
+    gfx.rrect(s, gfx.TEXT if on else (255, 255, 255, 46), r, r.h / 2)
+    gfx.blit_text(s, words, r.center, size, gfx.INK if on else gfx.TEXT, True, max_w=r.w - 24, anchor="center")
+    if on:
+        focus(r, r.h / 2)
+
+
+def round_button(app, s, center, size, icon, btn, on, color=None):
+    """An icon on glass, with the controller button that does the same at its edge."""
+    r = pygame.Rect(0, 0, size, size)
+    r.center = center
+    pill(s, r, "", on)
+    icons.draw(s, icon, r.center, round(size * 0.42), color or (gfx.INK if on else gfx.TEXT))
+    if not on:
+        c = (r.right - 6, r.bottom - 7)
+        gfx.disc(s, (24, 25, 31), c, 11)
+        cap = KEYS.get(btn, btn) if app.input.last_device == "keyboard" else label(app.input.pad_family, btn)
+        if cap in ("cross", "circle", "square", "triangle"):
+            _face_button(s, c, cap)
+        else:
+            gfx.blit_text(s, cap, c, 12, gfx.TEXT_DIM, True, anchor="center")
+
+
 def switch(s, right, cy, on):
     """An on/off switch."""
     r = pygame.Rect(right - 52, cy - 14, 52, 28)
     gfx.rrect(s, gfx.accent if on else (255, 255, 255, 44), r, 14)
     gfx.disc(s, gfx.INK if on else gfx.TEXT_DIM, (r.right - 14 if on else r.x + 14, cy), 10)
+
+
+def scrim(s):
+    """Dark along the bottom: what scrolls out of the screen there goes under the button prompts."""
+    h = 110
+    shade = _SCRIM.get(key := (gfx.W, gfx.H, gfx.K))
+    if shade is None:
+        _SCRIM.clear()
+        shade = _SCRIM[key] = gfx.vgradient((gfx.W, h), (8, 9, 13, 0), (8, 9, 13, 250))
+    s.blit(shade, (0, gfx.H - h))
+
+
+_SCRIM = {}
+
+
+# ---------------------------------------------------------------- tiles
+class Grid:
+    """Square tiles in rows, for screens with many games. The screen has sel and scroll, says how many
+    there are with grid_size(), and draws one tile at a time."""
+    TILE, GAP, NAME = 152, 20, 34       # the last one: room under a tile for its name
+
+    @property
+    def cols(self):
+        return max(4, (gfx.W - 2 * MARGIN + self.GAP) // (self.TILE + self.GAP))
+
+    def grid_move(self, a, n):
+        """New selection after a direction."""
+        if a in ("left", "right"):
+            return max(0, min(n - 1, self.sel + (1 if a == "right" else -1)))
+        if a == "up":
+            return self.sel - self.cols if self.sel >= self.cols else self.sel
+        last_row = self.sel // self.cols == (n - 1) // self.cols
+        return self.sel if last_row else min(n - 1, self.sel + self.cols)
+
+    def grid_glide(self, dt):
+        row_h = self.TILE + self.GAP + self.NAME
+        target = max(0, self.sel // self.cols - 1) * row_h
+        f = min(1, dt * 14) if self.app.config["animations"] else 1
+        self.scroll += (target - self.scroll) * f
+
+    def draw_grid(self, s, n, y0, tile, name, every_name=True):
+        """tile(i, rect, radius) draws one; name(i) is written under it (only the selected one's unless
+        every_name)."""
+        self.sel = max(0, min(self.sel, n - 1))
+        step = (gfx.W - 2 * MARGIN - self.TILE) / (self.cols - 1)       # from one margin to the other
+        row_h = self.TILE + self.GAP + self.NAME
+        s.set_clip((0, y0 - 14, gfx.W, gfx.H - y0 + 14))
+        first = max(0, int(self.scroll // row_h)) * self.cols
+        for i in range(first, n):
+            row, col = divmod(i, self.cols)
+            r = pygame.Rect(round(MARGIN + col * step), int(y0 + row * row_h - self.scroll), self.TILE, self.TILE)
+            if r.y > gfx.H:
+                break
+            tile(i, r, 16)
+            on = i == self.sel
+            if on:
+                focus(r, 16)
+            if on or every_name:
+                gfx.blit_text(s, name(i), (r.centerx, r.bottom + 11), 15, gfx.TEXT if on else gfx.TEXT_DIM, on,
+                              max_w=self.TILE + (40 if on else 0), anchor="midtop")
+            zone(r, tap_row(self, i))
+        s.set_clip(None)
+        if y0 + ((n - 1) // self.cols + 1) * row_h - self.scroll > gfx.H - 60:
+            scrim(s)
 
 
 # ---------------------------------------------------------------- button prompts

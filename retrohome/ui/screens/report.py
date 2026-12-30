@@ -128,10 +128,10 @@ class Report(Screen):
     def draw(self, s):
         g = self.game
         blurred_art(self.app, s, g)
-        gfx.dim(s, (4, 8, 20, 215))
+        gfx.dim(s, (0, 0, 0, 190))
         s.blit(tile_surface(self.app, g, 96, 14), (60, 40))
-        gfx.blit_text(s, "Session complete", (176, 42), 17, gfx.accent, True)
-        gfx.blit_text(s, g.display_title, (176, 66), 36, gfx.TEXT, True, max_w=gfx.W - 240)
+        gfx.blit_text(s, "Session complete", (176, 42), 17, gfx.TEXT_DIM)
+        gfx.blit_text(s, g.display_title, (176, 62), 40, gfx.TEXT, max_w=gfx.W - 240)
         mins = max(1, int(self.seconds // 60)) if self.seconds >= 30 else 0
         played = f"Played {mins} min" if mins else "Played under a minute"
         gfx.blit_text(s, f"{played}, {g.system.name}", (176, 112), 18, gfx.TEXT_DIM)
@@ -166,14 +166,15 @@ class Report(Screen):
             if appear <= 0:
                 break
             off = int(40 * (1 - min(1, appear)))
+            gfx.card(s, (x + off, y, w, 60), radius=12)
             img = badge(self.app, a.get("BadgeName", "00000"), 46)
-            draw_icon_slot(s, (x + off + 6, y + 6, 46, 46), img, 6)
+            draw_icon_slot(s, (x + off + 8, y + 7, 46, 46), img, 6)
             gfx.blit_text(s, a.get("Title", ""), (x + off + 64, y + 8), 18, gfx.TEXT, True, max_w=w - 200)
             gfx.blit_text(s, a.get("Description", ""), (x + off + 64, y + 32), 14, gfx.TEXT_DIM, max_w=w - 200)
             gfx.blit_text(s, f"+{fmt_int(xp)} XP", (x + off + w - 14, y + 8), 17, gfx.TEXT, True, anchor="topright")
             gfx.blit_text(s, "hardcore" if hc else "", (x + off + w - 14, y + 32), 14,
                           gfx.TEXT_DIM, anchor="topright")
-            y += 66
+            y += 68
         if n > MAX_ROWS and self.t > 0.4 + MAX_ROWS * REVEAL_EVERY:
             gfx.blit_text(s, f"+ {n - MAX_ROWS} more", (x, y + 2), 16, gfx.TEXT_DIM, True)
 
@@ -183,6 +184,7 @@ class Report(Screen):
         rows = [("XP earned", f"+{fmt_int(sum(x for _, x, _ in self.gained))}")]
         if self.bonus_xp:
             rows.append(("Award bonus XP", f"+{fmt_int(self.bonus_xp)}"))
+        gfx.card(s, (x, y, w, 58 * len(rows) + 74), radius=14)
         for label, val in rows:
             gfx.blit_text(s, label, (x + 18, y + 25), 17, gfx.TEXT_DIM, anchor="midleft")
             gfx.blit_text(s, val, (x + w - 18, y + 25), 20, gfx.TEXT, True, anchor="midright")
@@ -191,10 +193,10 @@ class Report(Screen):
         gfx.blit_text(s, "Game progress", (x + 18, y + 12), 17, gfx.TEXT_DIM)
         gfx.blit_text(s, f"{n.got} / {n.total}", (x + w - 18, y + 12), 17, gfx.TEXT, True, anchor="topright")
         gfx.progress_bar(s, (x + 18, y + 46, w - 36, 9), n.frac)
-        y += 82
+        y += 90
         if self.new_award:
             info = AWARD_INFO[self.new_award]
-            gfx.rrect(s, (255, 255, 255, 26), (x, y, w, 64), 12)
+            gfx.card(s, (x, y, w, 64), radius=14)
             gfx.award_emblem(s, (x + 36, y + 32), self.new_award, 40)
             gfx.blit_text(s, f"{info['name']} earned!", (x + 68, y + 10), 21, info["color"], True)
             gfx.blit_text(s, info["desc"], (x + 68, y + 38), 14, gfx.TEXT_DIM)

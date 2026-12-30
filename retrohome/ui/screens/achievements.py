@@ -1,10 +1,12 @@
 """Per-game achievement list."""
+import pygame
+
 from ...progression import earned, tally
 from ...retroach import media_url
 from .. import gfx
 from ..screen import Screen
-from ..widgets import list_rows, move, tabs
-from .common import badge, day, draw_icon_slot, fmt_int, tile_surface, url_image
+from ..widgets import MARGIN, list_rows, move, tabs
+from .common import badge, blurred_art, day, draw_icon_slot, fmt_int, header, tile_surface, url_image
 
 FILTERS = ["All", "Locked", "Unlocked"]
 
@@ -73,47 +75,69 @@ class Achievements(Screen):
         elif a == "a" and self.game:
             self.app.launch(self.game)
 
+    def _art(self):
+        """Whose art is behind the list."""
+        return self.game or self.app.store_games.get(self.ra_id)
+
     def draw(self, s):
         prog = self.prog
-        icon = url_image(self.app, media_url(prog.get("ImageIcon", "")) if prog else self.icon, 96, radius=12)
-        if icon is None and self.game:
-            icon = tile_surface(self.app, self.game, 96, 12)
-        draw_icon_slot(s, (60, 40, 96, 96), icon, 12)
-        tx = 180
-        gfx.blit_text(s, self.title or (prog or {}).get("Title", ""), (tx, 42), 32, gfx.TEXT, True,
-                      max_w=gfx.W - tx - 60)
+        art = self._art()
+        if art and self.app.artwork.get(art, fetch=False):
+            blurred_art(self.app, s, art)
+            gfx.dim(s, (0, 0, 0, 176))
+        header(self.app, s, "Achievements")
+        # ---- the game, at the left
+        side = pygame.Rect(MARGIN, 118, 284 if gfx.W > 1150 else 232, gfx.H - 118 - 60)
+        gfx.card(s, side, radius=16)
+        size = 128
+        if self.game:
+            tile = tile_surface(self.app, self.game, size, 16)
+        else:
+            tile = url_image(self.app, media_url(prog.get("ImageIcon", "")) if prog else self.icon, size, radius=16)
+        x, w = side.x + 24, side.w - 48
+        draw_icon_slot(s, (x, side.y + 24, size, size), tile, 16)
+        y = side.y + 24 + size + 22
+        for ln in gfx.wrap(self.title or (prog or {}).get("Title", ""), 24, w, True, max_lines=3):
+            gfx.blit_text(s, ln, (x, y), 24, gfx.TEXT, True, max_w=w)
+            y += 30
         console = self.console or (prog or {}).get("ConsoleName", "")
-        words = ", ".join(about(console, prog, self.app.ra.game_times(self.ra_id)))
-        gfx.blit_text(s, words, (tx, 86), 17, gfx.TEXT_DIM, max_w=gfx.W - tx - 60)
+        for line in about(console, prog, self.app.ra.game_times(self.ra_id)):
+            gfx.blit_text(s, line[:1].upper() + line[1:], (x, y + 4), 15, gfx.TEXT_DIM, max_w=w)
+            y += 22
+        left = side.right + 28
         if not prog:
-            gfx.blit_text(s, "Loading achievements…", (60, 200), 22, gfx.TEXT_DIM)
+            gfx.blit_text(s, "Loading…", (left, 140), 20, gfx.TEXT_DIM)
             return
         n = tally(prog)
-        gfx.blit_text(s, f"{n.got} of {n.total} unlocked, {fmt_int(n.points)} of {fmt_int(n.points_total)} points",
-                      (tx, 112), 17, gfx.TEXT, True)
-        gfx.progress_bar(s, (tx, 140, 500, 8), n.frac)
-        tabs(s, FILTERS, self.filter, 104, right=gfx.W - 60, on_tap=self._show)
+        y = max(y + 34, side.bottom - 128)
+        if y + 100 <= side.bottom:
+            gfx.blit_text(s, f"{round(100 * n.frac)}%", (x, y - 10), 44, gfx.TEXT)
+            if n.award:
+                gfx.award_emblem(s, (side.right - 44, y + 24), n.award, 40)
+            gfx.progress_bar(s, (x, y + 54, w, 6), n.frac)
+            gfx.blit_text(s, f"{n.got} of {n.total}", (x, y + 72), 15, gfx.TEXT_DIM)
+            gfx.blit_text(s, f"{fmt_int(n.points)}/{fmt_int(n.points_total)} pts", (side.right - 24, y + 72), 15,
+                          gfx.TEXT_DIM, anchor="topright")
+        # ---- the list
+        tabs(s, FILTERS, self.filter, 106, x=left, size=19, on_tap=self._show)
         items = self._items()
         if not items:
-            gfx.blit_text(s, "Nothing here.", (60, 200), 20, gfx.TEXT_FAINT)
+            gfx.blit_text(s, "Nothing here", (left, 170), 20, gfx.TEXT_DIM)
             return
         players = int(prog.get("NumDistinctPlayers") or 0)
-        for i, r in list_rows(self, s, len(items), 180, 88):
+        for i, r in list_rows(self, s, len(items), 156, 86, left=left):
             a = items[i]
             got = earned(a)
-            draw_icon_slot(s, (r.x + 8, r.y + 7, 64, 64),
-                           badge(self.app, a.get("BadgeName", "00000"), 64, locked=not got), 8)
-            gfx.blit_text(s, a.get("Title", ""), (r.x + 88, r.y + 12), 20, gfx.TEXT if got else gfx.TEXT_DIM, True,
-                          max_w=r.w - 330)
-            gfx.blit_text(s, a.get("Description", ""), (r.x + 88, r.y + 42), 16, gfx.TEXT_DIM, max_w=r.w - 330)
-            gfx.blit_text(s, f"{a.get('Points', 0)} pts", (r.right - 20, r.y + 12), 18, gfx.TEXT_DIM, True,
+            draw_icon_slot(s, (r.x + 10, r.y + 10, 56, 56),
+                           badge(self.app, a.get("BadgeName", "00000"), 56, locked=not got), 8)
+            gfx.blit_text(s, a.get("Title", ""), (r.x + 82, r.y + 14), 18, gfx.TEXT if got else gfx.TEXT_DIM, True,
+                          max_w=r.w - 230)
+            gfx.blit_text(s, a.get("Description", ""), (r.x + 82, r.y + 42), 15, gfx.TEXT_DIM, max_w=r.w - 250)
+            gfx.blit_text(s, f"{a.get('Points', 0)} pts", (r.right - 18, r.y + 14), 17, gfx.TEXT, True,
                           anchor="topright")
-            note = ""
-            if got:
-                note = day(got) + (", hardcore" if a.get("DateEarnedHardcore") else "")
-            elif players:
-                note = f"{100 * int(a.get('NumAwarded') or 0) / players:.1f}% of players"
-            gfx.blit_text(s, note, (r.right - 20, r.y + 44), 15, gfx.TEXT_FAINT, anchor="topright")
+            share = f"{100 * int(a.get('NumAwarded') or 0) / players:.1f}% have it" if players else ""
+            note = day(got) + (", hardcore" if a.get("DateEarnedHardcore") else "") if got else share
+            gfx.blit_text(s, note, (r.right - 18, r.y + 43), 14, gfx.TEXT_FAINT, anchor="topright")
 
     def hints(self):
         play = [("a", "Play")] if self.game and not self.app.playing else []

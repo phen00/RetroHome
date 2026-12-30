@@ -12,6 +12,7 @@ from ...padstyle import combo_label
 from .. import gfx
 from ..screen import Screen
 from ..widgets import list_rows, move
+from .common import header
 from .menu import Menu
 
 
@@ -231,8 +232,8 @@ class EmulatorList(Screen):
             self.sel = min(self.sel, len(self.rows) - 1)
 
     def draw(self, s):
-        gfx.blit_text(s, "Emulators", (120, 40), 38, gfx.TEXT, True)
-        for i, r in list_rows(self, s, len(self.rows), 116, 74, margin=120, bottom=70):
+        header(self.app, s, "Emulators")
+        for i, r in list_rows(self, s, len(self.rows), 112, 74):
             label, detail, note, _ = self.rows[i]
             w = gfx.blit_text(s, note, (r.right - 24, r.centery), 17,
                               gfx.TEXT_FAINT if note == "Not installed" else gfx.TEXT_DIM, anchor="midright").w
@@ -275,12 +276,12 @@ class InstallAndPlay(Screen):
         jobs, cx, cy = self.app.installs, gfx.W // 2, gfx.H // 2
         failed = next((why for x, why in jobs.failed.items() if x in self.things), "") if self.over else ""
         if failed:
-            gfx.blit_text(s, "It didn't install", (cx, cy - 70), 34, gfx.TEXT, True, anchor="center")
+            gfx.blit_text(s, "It didn't install", (cx, cy - 70), 34, gfx.TEXT, anchor="center")
             for i, ln in enumerate(gfx.wrap(failed, 19, 800, max_lines=4)):
                 gfx.blit_text(s, ln, (cx, cy - 14 + i * 28), 19, gfx.TEXT_DIM, anchor="center")
             return
         name = self.app.setup.name(jobs.current or self.things[-1])
-        gfx.blit_text(s, f"Installing {name}", (cx, cy - 70), 34, gfx.TEXT, True, max_w=1000, anchor="center")
+        gfx.blit_text(s, f"Installing {name}", (cx, cy - 70), 34, gfx.TEXT, max_w=1000, anchor="center")
         gfx.blit_text(s, f"{self.game.display_title} starts when it's done", (cx, cy - 22), 19, gfx.TEXT_DIM,
                       max_w=1000, anchor="center")
         r = pygame.Rect(cx - 260, cy + 24, 520, 6)
@@ -372,11 +373,10 @@ class ComboSettings(Screen):
             self._save(names[self.sel], [])
 
     def draw(self, s):
-        gfx.blit_text(s, "Button combos", (120, 40), 38, gfx.TEXT, True)
-        gfx.blit_text(s, "Work the same in every game you start from RetroHome", (120, 90), 19, gfx.TEXT_DIM)
+        header(self.app, s, "Button combos", "The same in every game you start from RetroHome")
         rows = [*ACTIONS.items(), ("", "Use the standard combos")]
         family = self.app.input.pad_family
-        for i, r in list_rows(self, s, len(rows), 146, 66, margin=120, bottom=70):
+        for i, r in list_rows(self, s, len(rows), 124, 66):
             action, label = rows[i]
             label = "In-game menu" if action == "menu" else label
             gfx.blit_text(s, label, (r.x + 24, r.centery), 21, gfx.TEXT, True, anchor="midleft")

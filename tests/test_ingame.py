@@ -174,10 +174,10 @@ def test_the_in_game_menu(make_app, roms, tmp_path):
         both_sticks(d)
         assert d.screen == "Overlay" and states(playing.emulator.frozen) == {"T"}
         d.settle(secs=1)
-        assert [i[0] for i in app.top.items][:1] == ["Resume"]
+        assert [i[1] for i in app.top.items][:1] == ["Resume"]
         d.press("start")
         assert d.screen == "Overlay"                        # no quick menu while a game waits
-        app.top.sel = next(i for i, x in enumerate(app.top.items) if x[0] == "Achievements")
+        app.top.sel = next(i for i, x in enumerate(app.top.items) if x[1] == "Achievements")
         d.press("a")
         assert d.screen == "Achievements"
         d.press("a")                                        # "play" does nothing here
@@ -188,7 +188,7 @@ def test_the_in_game_menu(make_app, roms, tmp_path):
         assert states([playing.proc.pid]) == {"S"}
         pad(d, pygame.CONTROLLER_BUTTON_BACK)
         pad(d, pygame.CONTROLLER_BUTTON_START)
-        assert d.screen == "Overlay" and app.top.items[app.top.sel][0] == "Quit game"
+        assert d.screen == "Overlay" and app.top.items[app.top.sel][1] == "Quit game"
         d.press("a")
         d.settle(until=lambda: app.playing is None, secs=12)
         assert not app._hidden and d.screen in ("Home", "Report")

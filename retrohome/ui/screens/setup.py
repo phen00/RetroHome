@@ -191,7 +191,7 @@ class FolderBrowser(Screen):
             self.app.pop()
 
     def draw(self, s):
-        gfx.blit_text(s, self.title, (120, 60), 36, gfx.TEXT, True)
+        gfx.blit_text(s, self.title, (120, 60), 36, gfx.TEXT)
         cur = str(self.path) if self.path else "This computer"
         gfx.blit_text(s, cur, (120, 112), 20, gfx.TEXT_DIM, max_w=gfx.W - 240)
         use = text_label(self.app.input.pad_family, "x") if self.app.input.last_device == "pad" else "X"

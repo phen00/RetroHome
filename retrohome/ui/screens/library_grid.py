@@ -1,16 +1,11 @@
-"""Game Library grid (all games in a category)."""
-import pygame
-
+"""Every game in the library, a console at a time."""
 from .. import gfx
 from ..screen import Screen
-from ..widgets import focus, tap_row, zone
-from .common import box_in
-
-SIZE = 168
-GAP = 20
+from ..widgets import MARGIN, Grid, tabs
+from .common import header, tile_surface
 
 
-class LibraryGrid(Screen):
+class LibraryGrid(Grid, Screen):
     quick_menu = True
 
     def __init__(self, app, cat_key="home", on_pick=None):
@@ -23,45 +18,29 @@ class LibraryGrid(Screen):
         self.on_pick = on_pick
 
     @property
-    def cols(self):
-        return max(5, (gfx.W - 120 + GAP) // (SIZE + GAP))
-
-    @property
     def games(self):
         return self.cats[self.cat_i][2] if self.cats else []
+
+    def _show(self, i):
+        self.cat_i, self.sel, self.scroll = i % len(self.cats), 0, 0.0
 
     def on_action(self, a):
         games = self.games
         n = len(games)
         if a in ("b", "select"):
             self.app.pop()
+        elif a in ("lb", "rb") and self.cats:
+            self._show(self.cat_i + (1 if a == "rb" else -1))
+        elif not n:
             return
-        if a in ("lb", "rb") and self.cats:
-            self.cat_i = (self.cat_i + (1 if a == "rb" else -1)) % len(self.cats)
-            self.sel = 0
-            self.scroll = 0
-            return
-        if not n:
-            return
-        if a == "left":
-            self.sel = max(0, self.sel - 1)
-        elif a == "right":
-            self.sel = min(n - 1, self.sel + 1)
-        elif a == "up":
-            self.sel = max(0, self.sel - self.cols) if self.sel >= self.cols else self.sel
-        elif a == "down":
-            self.sel = min(n - 1, self.sel + self.cols)
+        elif a in ("left", "right", "up", "down"):
+            self.sel = self.grid_move(a, n)
         elif a == "a":
             self.app.launch(games[self.sel])
         elif a == "x":
             # jump to next starting letter
             cur = games[self.sel].display_title[:1].upper()
-            for i in range(self.sel + 1, n):
-                if games[i].display_title[:1].upper() != cur:
-                    self.sel = i
-                    break
-            else:
-                self.sel = 0
+            self.sel = next((i for i in range(self.sel + 1, n) if games[i].display_title[:1].upper() != cur), 0)
         elif a == "y":
             g = games[self.sel]
             self.app.pop()
@@ -69,42 +48,28 @@ class LibraryGrid(Screen):
                 self.on_pick(self.cats[self.cat_i][0], g)
 
     def update(self, dt):
-        row = self.sel // self.cols
-        target = max(0, row - 1) * (SIZE + GAP + 34)
-        self.scroll += (target - self.scroll) * min(1, dt * 14)
+        self.grid_glide(dt)
 
     def draw(self, s):
-        cat = self.cats[self.cat_i][1] if self.cats else ""
-        gfx.blit_text(s, "Game library" if cat in ("Home", "") else cat, (60, 28), 38, gfx.TEXT, True)
+        header(self.app, s, "Game library")
+        names = ["All" if key == "home" else label for key, label, _ in self.cats]
+        # the line of consoles moves along when the chosen one wouldn't fit
+        widths = [gfx.measure(t, 19, True)[0] + 34 for t in names]
+        first = 0
+        while sum(widths[first:self.cat_i + 2]) > gfx.W - 2 * MARGIN and first < self.cat_i:
+            first += 1
+        last = first
+        while last < len(names) and sum(widths[first:last + 1]) <= gfx.W - 2 * MARGIN + 34:
+            last += 1
+        tabs(s, names[first:last], self.cat_i - first, 78, x=MARGIN, size=19, on_tap=lambda i: self._show(first + i))
         games = self.games
-        step = (gfx.W - 120 - SIZE) / (self.cols - 1)       # from one margin to the other
-        y0 = 116
-        clip = pygame.Rect(0, y0 - 14, gfx.W, gfx.H - y0 - 40)
-        s.set_clip(clip)
-        row_h = SIZE + GAP + 34
-        first_row = max(0, int(self.scroll // row_h))
-        for row in range(first_row, first_row + gfx.H // row_h + 2):
-            for col in range(self.cols):
-                i = row * self.cols + col
-                if i >= len(games):
-                    break
-                g = games[i]
-                x = round(60 + col * step)
-                y = y0 + row * row_h - self.scroll
-                if y > gfx.H:
-                    break
-                r = pygame.Rect(x, int(y), SIZE, SIZE)
-                r = box_in(self.app, s, g, r)
-                sel = i == self.sel
-                if sel:
-                    gfx.blit_text(s, g.display_title, (r.centerx, r.bottom + 12), 16, gfx.TEXT, True, max_w=SIZE + 60,
-                                  anchor="midtop")
-                    focus(r, 4)
-                zone(r, tap_row(self, i))
-        s.set_clip(None)
-        if not games:
-            gfx.blit_text(s, "No games here.", (gfx.W // 2, gfx.H // 2), 22, gfx.TEXT_FAINT, anchor="center")
+        if games:
+            self.draw_grid(s, len(games), 140,
+                           lambda i, r, radius: s.blit(tile_surface(self.app, games[i], r.w, radius), r),
+                           lambda i: games[i].display_title, every_name=False)
+        else:
+            gfx.blit_text(s, "No games here", (MARGIN, 160), 20, gfx.TEXT_DIM)
 
     def hints(self):
-        return [("a", "Play"), ("x", "Next letter"), ("y", "Show on Home"), ("lb", ""), ("rb", "Tabs"),
+        return [("a", "Play"), ("x", "Next letter"), ("y", "Show on Home"), ("lb", ""), ("rb", "Console"),
                 ("b", "Back")]

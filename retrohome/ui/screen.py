@@ -63,7 +63,7 @@ class Dialog(Screen):
         box = pygame.Rect(0, 0, 700, 180 + len(lines) * 28)
         box.center = (gfx.W // 2, gfx.H // 2)
         panel(s, box)
-        gfx.blit_text(s, self.title, (box.x + 40, box.y + 30), 30, gfx.TEXT, True, max_w=620)
+        gfx.blit_text(s, self.title, (box.x + 40, box.y + 30), 30, gfx.TEXT, max_w=620)
         for i, ln in enumerate(lines):
             gfx.blit_text(s, ln, (box.x + 40, box.y + 82 + i * 28), 20, gfx.TEXT_DIM)
         button_row(self, s, self.options, box.right - 40, box.bottom - 76)

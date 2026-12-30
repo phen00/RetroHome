@@ -1,5 +1,4 @@
 """Who's playing? (user select), user management and RetroHome Online sign-in."""
-import math
 
 import pygame
 
@@ -7,7 +6,7 @@ from ...accounts import EMAIL_RE, AccountError, OnlineClient, check_pin, hash_pi
 from ...retroach import MEDIA
 from .. import gfx
 from ..screen import Screen
-from ..widgets import row_box, tap_row, zone
+from ..widgets import focus, tap_row, zone
 from .common import url_image
 from .keyboard import Keyboard
 from .menu import Menu
@@ -31,7 +30,7 @@ def avatar(app, s, prof, center, size):
 
 def _plus(big, size):
     c = size / 2
-    gfx.draw.circle(big, (90, 100, 130), (c, c), c, 3)
+    gfx.draw.circle(big, (120, 122, 130), (c, c), c, 3)
     gfx.draw.rect(big, gfx.TEXT, (c - 24, c - 2, 48, 5), border_radius=2)
     gfx.draw.rect(big, gfx.TEXT, (c - 2, c - 24, 5, 48), border_radius=2)
 
@@ -140,21 +139,20 @@ class UserSelect(Screen):
 
     def draw(self, s):
         title = "Create your user" if self.first_run and not self.app.config.profiles else "Who's playing?"
-        gfx.blit_text(s, title, (gfx.W // 2, 120), 42, gfx.TEXT, True, anchor="center")
-        if self.app.config.profiles:
-            gfx.blit_text(s, "Choose a user, or add someone new.", (gfx.W // 2, 170), 20, gfx.TEXT_DIM, anchor="center")
-        y = 250
+        gfx.blit_text(s, title, (gfx.W // 2, 150), 44, gfx.TEXT, anchor="center")
+        y = gfx.H // 2 - 150
         for i, (kind, pid) in enumerate(self._entries()):
             x = i * (CARD_W + GAP) - self.cam
             r = pygame.Rect(int(x), y, CARD_W, CARD_H)
             if r.right < 0 or r.x > gfx.W:
                 continue
-            row_box(s, r, i == self.sel)
             zone(r, tap_row(self, i))
             c = (r.centerx, r.y + 95)
+            if i == self.sel:
+                focus((c[0] - 66, c[1] - 66, 132, 132), 66)
             if kind == "user":
                 prof = self.app.config.profiles[pid]
-                avatar(self.app, s, prof, c, 120)
+                avatar(self.app, s, prof, c, 132)
                 gfx.blit_text(s, prof.get("name", ""), (r.centerx, r.y + 178), 22, gfx.TEXT, True,
                               max_w=CARD_W - 20, anchor="midtop")
                 lv = int((prof.get("ra_snapshot") or {}).get("level") or 0)
@@ -164,20 +162,18 @@ class UserSelect(Screen):
                 if prof.get("pin"):
                     tags.append("PIN")
                 if prof.get("ra_user"):
-                    tags.append("RA")
-                gfx.blit_text(s, " · ".join(tags), (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
+                    tags.append("RetroAchievements")
+                gfx.blit_text(s, ", ".join(tags), (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
                 if lv:
-                    gfx.level_badge(s, (r.right - 34, r.y + 34), lv, 40)
+                    gfx.level_badge(s, (c[0] + 46, c[1] + 50), lv, 36, number=False)
             elif kind == "add":
-                gfx.sprite(s, "add-user", c, 120, _plus)
+                gfx.sprite(s, "add-user", c, 132, _plus)
                 gfx.blit_text(s, "Add user", (r.centerx, r.y + 178), 22, gfx.TEXT, True, anchor="midtop")
                 gfx.blit_text(s, "Play offline", (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
             else:
-                gfx.sprite(s, "online", c, 120, _globe)
+                gfx.sprite(s, "online", c, 132, _globe)
                 gfx.blit_text(s, "Sign in with email", (r.centerx, r.y + 178), 22, gfx.TEXT, True, anchor="midtop")
                 gfx.blit_text(s, "RetroHome account", (r.centerx, r.y + 210), 14, gfx.TEXT_DIM, anchor="midtop")
-        bob = 4 * math.sin(self.app.t * 2)
-        gfx.blit_text(s, "RetroHome", (gfx.W // 2, gfx.H - 90 + bob), 16, gfx.TEXT_FAINT, True, anchor="center")
 
     def hints(self):
         h = [("a", "Select")]

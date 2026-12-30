@@ -38,8 +38,8 @@ class Menu(Screen):
     def draw(self, s):
         x = 120
         if self.step:
-            gfx.blit_text(s, self.step, (x, 40), 18, gfx.accent, True)
-        gfx.blit_text(s, self.title, (x, 72), 42, gfx.TEXT, True, max_w=gfx.W - 240)
+            gfx.blit_text(s, self.step, (x, 44), 17, gfx.TEXT_DIM)
+        gfx.blit_text(s, self.title, (x, 74), 38, gfx.TEXT, max_w=gfx.W - 240)
         y = 130
         if self.subtitle:
             for ln in gfx.wrap(self.subtitle, 20, gfx.W - 240, max_lines=4):

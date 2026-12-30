@@ -237,23 +237,46 @@ _fonts = {}
 _text_cache = OrderedDict()
 
 
-def font(size, bold=False):
+# Open Sans ships with RetroHome (assets/fonts), so text looks the same everywhere. Big words are set in its
+# light weight, small ones in the regular, and the few that matter most in the semibold. Inter fills in for
+# the symbols Open Sans doesn't have.
+_SYMBOLS = frozenset("→✓✗✕○△□↑")
+LIGHT_FROM = 22
+
+
+def font(size, bold=False, family="OpenSans"):
     """Real-resolution font for a logical size."""
-    f = _fonts.get((size, bold))
+    f = _fonts.get((size, bold, family))
     if f is None:
         px = max(6, round(size * K))
+        weight = "SemiBold" if bold else "Light" if size >= LIGHT_FROM and family == "OpenSans" else "Regular"
+        name = "Phosphor-Fill" if family == "icons" else f"{family}-{weight}"
         try:
-            f = pygame.font.Font(str(resource("assets", "fonts", f"Inter-{'SemiBold' if bold else 'Regular'}.ttf")), px)
+            f = pygame.font.Font(str(resource("assets", "fonts", f"{name}.ttf")), px)
         except (OSError, pygame.error):          # font files missing: pygame's own font still works
             f = pygame.font.Font(None, int(px * 1.3))
             f.set_bold(bold)
-        _fonts[size, bold] = f
+        _fonts[size, bold, family] = f
     return f
+
+
+def _font_for(s, size, bold):
+    return font(size, bold, "OpenSans" if _SYMBOLS.isdisjoint(s) else "Inter")
+
+
+def icon(dst, glyph, center, size, color):
+    """One of icons.py's icons; size is how big it looks, not its em square."""
+    key = ("icon", glyph, size, color)
+    surf = _text_cache.get(key)
+    if surf is None:
+        surf = Layer(font(round(size * 1.24), family="icons").render(glyph, True, color), K)
+        _text_cache[key] = surf
+    dst.blit(surf, surf.get_rect(center=center))
 
 
 def measure(s, size=20, bold=False):
     """(width, height) of text in logical pixels."""
-    w, h = font(size, bold).size(s)
+    w, h = _font_for(s, size, bold).size(s)
     return math.ceil(w / K), math.ceil(h / K)
 
 
@@ -277,7 +300,7 @@ def text(s, size=20, color=TEXT, bold=False, max_w=None):
         _text_cache.move_to_end(key)
         return surf
     shown = _ellipsize(s, size, bold, max_w) if max_w and measure(s, size, bold)[0] > max_w else s
-    surf = Layer(font(size, bold).render(shown, True, color), K)
+    surf = Layer(_font_for(shown, size, bold).render(shown, True, color), K)
     _text_cache[key] = surf
     if len(_text_cache) > 2000:
         _text_cache.popitem(last=False)
@@ -398,9 +421,47 @@ def dim(dst, color):
         real.fill(tuple(int(c * a) for c in color[:3]), special_flags=pygame.BLEND_RGB_ADD)
 
 
+def shadow(dst, rect, radius=16, strength=150, spread=26):
+    """A soft shadow under something that floats a little."""
+    t, k = _target(dst)
+    r, sp = _srect(rect, k), round(spread * k)
+    key = ("shadow", r.w, r.h, radius, strength, sp)
+    s = _shapes.get(key)
+    if s is None:
+        w, h = r.w + 2 * sp, r.h + 2 * sp
+        s = pygame.Surface((w, h), pygame.SRCALPHA)
+        s.blit(_round_box(r.w, r.h, round(radius * k), (0, 0, 0, strength)), (sp, sp))
+        f = max(2, sp // 3)
+        for _ in range(2):
+            s = pygame.transform.smoothscale(pygame.transform.smoothscale(s, (max(2, w // f), max(2, h // f))), (w, h))
+        _shapes.put(key, s)
+    t.blit(s, (r.x - sp, r.y - sp + round(8 * k)))
+
+
+def card(dst, rect, hot=False, radius=16):
+    """Smoked glass: a little lighter at the top, with a hairline of light around it."""
+    t, k = _target(dst)
+    r = _srect(rect, k)
+    if r.w <= 0 or r.h <= 0:
+        return
+    key = ("card", r.w, r.h, radius, hot)
+    s = _shapes.get(key)
+    if s is None:
+        top, low = ((74, 77, 90, 225), (52, 55, 66, 225)) if hot else ((40, 42, 52, 214), (25, 26, 33, 222))
+        s = _real(vgradient((r.w / K, r.h / K), top, low)).copy()
+        s = pygame.transform.scale(s, r.size)
+        px = round(radius * k)
+        s.blit(_round_box(*r.size, px, (255, 255, 255)), (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        s.blit(_round_box(*r.size, px, (255, 255, 255, 46 if hot else 20), max(1, round(k))), (0, 0))
+        _shapes.put(key, s)
+    t.blit(s, r)
+
+
 def focus_ring(dst, rect, radius=6):
-    """What the player is on: a plain outline standing a little off the edge."""
-    rrect(dst, accent, pygame.Rect(rect).inflate(12, 12), radius + 5, 3)
+    """What the player is on: a fine line of light standing a little off the edge, with a faint glow."""
+    r = pygame.Rect(rect)
+    rrect(dst, (*accent[:3], 26), r.inflate(16, 16), radius + 8, 4)
+    rrect(dst, accent, r.inflate(10, 10), radius + 5, 2)
 
 
 def progress_bar(dst, rect, frac, fg=None, bg=(255, 255, 255, 40), radius=None):
@@ -414,16 +475,14 @@ def progress_bar(dst, rect, frac, fg=None, bg=(255, 255, 255, 40), radius=None):
 
 
 def _grad(size, a, b, vertical):
-    """Two-colour gradient: a two-pixel strip stretched smoothly to size."""
-    strip = pygame.Surface((1, 2) if vertical else (2, 1), pygame.SRCALPHA)
-    strip.set_at((0, 0), a)
-    strip.set_at((0, 1) if vertical else (1, 0), b)
+    """Two-colour gradient, exactly a at one end and b at the other."""
     w, h = max(1, math.ceil(size[0] * K)), max(1, math.ceil(size[1] * K))
-    # smoothscale leaves half a source pixel flat at each end: stretch to double, keep the middle
-    if vertical:
-        line = pygame.transform.smoothscale(strip, (1, h * 2)).subsurface((0, h // 2, 1, h))
-    else:
-        line = pygame.transform.smoothscale(strip, (w * 2, 1)).subsurface((w // 2, 0, w, 1))
+    n = h if vertical else w
+    a, b = (*a, 255)[:4], (*b, 255)[:4]
+    line = pygame.Surface((1, n) if vertical else (n, 1), pygame.SRCALPHA)
+    for i in range(n):
+        t = i / max(1, n - 1)
+        line.set_at((0, i) if vertical else (i, 0), [round(p + (q - p) * t) for p, q in zip(a, b, strict=True)])
     return Layer(pygame.transform.scale(line, (w, h)), K)
 
 
@@ -468,31 +527,53 @@ def cover(surf, box_w, box_h):
     return out
 
 
-def blur(surf, factor=14):
+def ambient(surf, w, h, light=1.0):
+    """A picture so far out of focus that only its light is left, w x h."""
+    small = Layer(cover(surf, 80 / K, 80 * h / w / K).real, 1)
+    small = pygame.transform.gaussian_blur(small.real.convert(), 13, True)
+    if light < 1:
+        grey = pygame.transform.grayscale(small)            # dark and colourful looks muddy
+        grey.set_alpha(130)
+        small.blit(grey, (0, 0))
+        small.fill((round(255 * light),) * 3, special_flags=pygame.BLEND_RGB_MULT)
+        small.fill(tuple(round(c * (1 - light)) for c in BG[:3]), special_flags=pygame.BLEND_RGB_ADD)
+    return scale_to(small, (w, h))
+
+
+def redraw(surf, size):
+    """Scale up a picture from an old console without its pixels turning into big blocks or into fog:
+    doubling it with the EPX rules (scale2x) rounds off every staircase, and the rest is smooth."""
     real = _real(surf)
-    k = surf.k if isinstance(surf, Layer) else K
-    w, h = real.get_size()
-    f = max(2, int(factor * k))
-    small = pygame.transform.smoothscale(real, (max(1, w // f), max(1, h // f)))
-    small = pygame.transform.smoothscale(small, (max(1, w // max(1, f // 2)), max(1, h // max(1, f // 2))))
-    return Layer(pygame.transform.smoothscale(small, (w, h)), k)
+    w = real.get_width()
+    tw, th = max(1, round(size[0] * K)), max(1, round(size[1] * K))
+    if w <= 400:
+        real = real.convert_alpha() if real.get_flags() & pygame.SRCALPHA else real.convert()
+        while real.get_width() * 1.3 < tw and real.get_width() < 1600:
+            real = pygame.transform.scale2x(real)
+    return Layer(pygame.transform.smoothscale(real, (tw, th)), K)
+
+
+def fade_left(surf, solid):
+    """The same picture, coming up out of nothing from its left edge; `solid` (0-1) is where it's all there."""
+    out = _real(surf).convert_alpha()
+    n = 64
+    mask = pygame.Surface((n, 1), pygame.SRCALPHA)
+    for x in range(n):
+        t = min(1.0, x / (n - 1) / solid)
+        mask.set_at((x, 0), (255, 255, 255, round(255 * t * t * (3 - 2 * t))))
+    out.blit(pygame.transform.smoothscale(mask, out.get_size()), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return Layer(out, surf.k if isinstance(surf, Layer) else K)
 
 
 def pixels(surf, box_w, box_h):
-    """cover(), but old games keep their crisp square pixels instead of turning to mush: scale up by a
-    whole number without smoothing, then a little down to the exact size."""
-    real = _real(surf)
-    w, h = real.get_size()
-    if w > 640:                 # modern enough: nothing to keep crisp
+    """cover(), for screenshots: see redraw()."""
+    w, h = _real(surf).get_size()
+    if w > 640:
         return cover(surf, box_w, box_h)
+    k = max(box_w / w, box_h / h)
+    big = redraw(surf, (w * k, h * k))
     out = layer((box_w, box_h))
-    tw, th = out.real.get_size()
-    scale = max(tw / w, th / h)
-    n = max(1, math.ceil(scale))
-    cw, ch = min(w, math.ceil(tw / scale)), min(h, math.ceil(th / scale))       # the part that's visible
-    part = real.subsurface(((w - cw) // 2, (h - ch) // 2, cw, ch))
-    big = pygame.transform.scale(part, (cw * n, ch * n))
-    out.real.blit(pygame.transform.smoothscale(big, (tw, th)), (0, 0))
+    out.blit(big, big.get_rect(center=(box_w / 2, box_h / 2)).topleft)
     return out
 
 

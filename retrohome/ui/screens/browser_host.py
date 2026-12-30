@@ -304,7 +304,7 @@ class BrowserOpen(Screen):
     def draw(self, s):
         cx, cy = gfx.W // 2, gfx.H // 2
         gfx.blit_text(s, "Browser open", (cx, cy - 80), 22, gfx.TEXT_DIM, anchor="center")
-        gfx.blit_text(s, self.title, (cx, cy - 36), 36, gfx.TEXT, True, max_w=1100, anchor="center")
+        gfx.blit_text(s, self.title, (cx, cy - 36), 36, gfx.TEXT, max_w=1100, anchor="center")
         gfx.blit_text(s, self.note, (cx, cy + 10), 18, gfx.TEXT_DIM, anchor="center", max_w=gfx.W - 120)
         for i, r in enumerate(self.results[-5:]):
             gfx.blit_text(s, r.get("message", ""), (cx, cy + 60 + i * 26), 17,

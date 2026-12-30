@@ -26,6 +26,7 @@ from .browser_host import (
     saved_mode,
     session_kind,
 )
+from .common import header
 from .emulators import ComboSettings, EmulatorList
 from .menu import Menu
 from .setup import FolderBrowser, RASetup, Welcome
@@ -172,14 +173,14 @@ class Settings(Screen):
 
     # ------------------------------------------------------------ drawing
     def draw(self, s):
-        gfx.blit_text(s, "Settings", (60, 30), 38, gfx.TEXT, True)
+        header(self.app, s, "Settings")
         y0 = 112
         for i, (name, _) in enumerate(self.categories):
             r = pygame.Rect(48, y0 + i * 58, LEFT_W, 50)
             here = i == self.cat
             if here and not self.inside:
-                gfx.rrect(s, gfx.PANEL_HI, r, 6)
-                focus(r, 6)
+                gfx.card(s, r, True)
+                focus(r, 12)
             gfx.blit_text(s, name, (r.x + 18, r.centery), 19, gfx.TEXT if here else gfx.TEXT_DIM, True,
                           anchor="midleft")
 

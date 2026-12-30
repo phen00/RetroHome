@@ -7,23 +7,22 @@ import pygame
 
 from ...retroach import media_url
 from .. import gfx, icons
+from ..backdrop import Backdrop
 from ..screen import Screen
 from ..widgets import focus, zone
 from .achievements import Achievements
 from .common import battery, draw_icon_slot, online_dot, tile_surface, url_image
 from .home_panels import BUTTONS, CARDS, EDGE, LEFT, draw_cards, draw_game, draw_heading, draw_library, draw_xp_bar
 from .library_grid import LibraryGrid
-from .newsets import NewSetsScreen
 from .profile import FRIENDS, Profile
-from .ralib import ConsoleList
 from .settings import Settings
 from .setup import RASetup
+from .store import NewSetsScreen, Store
 from .tracker import Tracker
 from .users import avatar
 
 BIG, SMALL, GAP = 138, 88, 10        # the selected tile and the others; space between them
 TILES_Y, BAR_Y = 88, 46              # top of the tiles; middle of the line above them
-SHOT_SECS = 7.0         # how long each background screenshot stays
 SETTLE = 0.35           # rest on a game this long before anything is fetched for it
 
 
@@ -42,14 +41,9 @@ class Home(Screen):
         self.pos = 0.0          # which tile is in front (between two while the row slides)
         self.logo_fade = 0.0
         self.tab_cam = 0.0      # how far the tabs are scrolled
-        self.view = None        # canvas size the backdrop was made for
         self.lib_version = -1
-        self.hero = None        # (path, surface): the picture behind everything
-        self.hero_prev = None
-        self.hero_fade = 1.0
-        self.colors = {}        # picture -> the colour it lights the room in
+        self.back = Backdrop(app)
         self.last_ra_poll = time.time()
-        self.shot_t, self.shot_i = 0.0, 0       # screenshot slideshow of the selected game
         self.on_game = None     # id of the selected game...
         self.rest = 0.0         # ...and how long it has been selected
 
@@ -193,7 +187,7 @@ class Home(Screen):
         app = self.app
         out = [("Profile", None, lambda: app.push(Profile(app)))]
         if app.ra.enabled:
-            out.append(("Search", icons.search, lambda: app.push(ConsoleList(app, search=True))))
+            out.append(("Search", icons.search, lambda: app.push(Store(app, search=True))))
         return [*out, ("Settings", icons.gear, lambda: app.push(Settings(app)))]
 
     def _snap(self):
@@ -210,7 +204,7 @@ class Home(Screen):
 
     def _open_grid(self):
         if self.on_ralib:
-            self.app.push(ConsoleList(self.app))
+            self.app.push(Store(self.app))
             return
         self.app.push(LibraryGrid(self.app, self.cats[self.cat_i][0] if self.cats else "home",
                                   on_pick=self._picked_from_grid))
@@ -255,19 +249,15 @@ class Home(Screen):
         self._sync()
         f = min(1, dt * 16) if self.app.config["animations"] else 1
         self.pos += (self.idx - self.pos) * f
-        self.hero_fade = min(1.0, self.hero_fade + dt * 2.0)
+        self.back.update(dt)
         g = self.cur_game()
         if (g and g.id) != self.on_game:
-            self.on_game, self.rest, self.shot_t, self.shot_i = g and g.id, 0.0, 0.0, 0
+            self.on_game, self.rest = g and g.id, 0.0
             self.logo_fade = 0.0
             if not g and self.focus == "game":
                 self.focus = "row"
         self.logo_fade = min(1.0, self.logo_fade + dt * 5)
         self.rest += dt
-        self.shot_t += dt
-        if self.shot_t > SHOT_SECS:
-            self.shot_t = 0.0
-            self.shot_i += 1
         ra = self.app.ra
         if ra.enabled:
             if g and self.settled:
@@ -285,7 +275,7 @@ class Home(Screen):
 
     # ------------------------------------------------------------ drawing
     def draw(self, s):
-        self._draw_hero(s)
+        self.back.draw(s, self._art_game(), self.settled)
         self._draw_tabs(s, self._draw_bar(s))
         if not self.cats or (not self.games and not self.on_ralib):
             self._draw_empty(s)
@@ -310,73 +300,20 @@ class Home(Screen):
             # the same length whatever is selected: leave room for the widest prompts shown here
             draw_xp_bar(self.app, s, min(self.app.hints_left(h) for h in self.PROMPTS.values()) - 30)
 
+    def _art_game(self):
+        """Whose art fills the screen. A library tile has none of its own: it borrows the nearest game's."""
+        g = self.cur_game()
+        if g or not self.cats:
+            return g
+        here = self.cats[self.cat_i][2]
+        return here[-1] if here else next((games[0] for _, _, games in self.cats if games), None)
+
     def _tap_button(self, btn):
         self.app.act(btn) if btn != "a" else self.app.launch(self.cur_game())
 
     def _tap_card(self, i):
         self.focus, self.track_i = "cards", i
         self.app.act("a")
-
-    def _hero_picture(self, g):
-        """(path, is it a screenshot) of the background: rotating screenshots, else blurred box art."""
-        art = self.app.artwork
-        if not g or not art:
-            return None, False
-        shots = art.screenshots(g) if self.app.config["screenshot_backgrounds"] and self.settled else []
-        if shots:
-            return shots[self.shot_i % len(shots)], True
-        return art.get(g), False
-
-    def _shade(self):
-        """Darkens the picture where text goes, and leaves the middle and right of it alone."""
-        def ease(t):
-            t = max(0.0, min(1.0, t))
-            return t * t * (3 - 2 * t)
-
-        def make():
-            # worked out for a small picture and stretched, so there are no edges where a fade begins
-            w, h = 96, 60
-            small = pygame.Surface((w, h), pygame.SRCALPHA)
-            for y in range(h):
-                for x in range(w):
-                    u, v = x / (w - 1), y / (h - 1)
-                    light = 0.9 * (1 - 0.86 * ease(1 - v / 0.5)) * (1 - 0.97 * ease((v - 0.42) / 0.62))
-                    light *= 1 - 0.62 * ease(1 - u / 0.75)
-                    small.set_at((x, y), (8, 9, 13, round(255 * (1 - light))))
-            return gfx.scale_to(small, (gfx.W, gfx.H))
-        return self.app.images.once(("home_shade", gfx.W, gfx.H), make)
-
-    def _backdrop(self, path, im, shot):
-        """A picture made ready to sit behind everything, and the colour it gives the room."""
-        self.colors[path] = gfx.vivid(im)
-        out = gfx.layer((gfx.W, gfx.H), alpha=False)
-        out.fill(gfx.BG)
-        out.blit(gfx.pixels(im, gfx.W, gfx.H) if shot else gfx.blur(gfx.cover(im, gfx.W, gfx.H), 16), (0, 0))
-        out.blit(self._shade(), (0, 0))
-        return gfx.opaque(out)
-
-    def _draw_hero(self, s):
-        view = (gfx.W, gfx.H, gfx.K)
-        if view != self.view:           # window or screen shape changed
-            self.view, self.hero, self.hero_prev = view, None, None
-        # a library tile has no art of its own: borrow the nearest game's
-        path, shot = self._hero_picture(self.cur_game() or next((x[2][-1 if x is self.cats[self.cat_i] else 0]
-                                        for x in (self.cats[self.cat_i:self.cat_i + 1] + self.cats) if x[2]), None))
-        current = self.hero[0] if self.hero else None
-        if path and path != current:
-            surf = self.app.images.derive(("hero", gfx.W, gfx.H), path, lambda im: self._backdrop(path, im, shot))
-            if surf:            # else: not decoded yet, try again next frame
-                self.hero_prev, self.hero, self.hero_fade = self.hero, (path, surf), 0.0
-        elif not path and current and self.settled:
-            self.hero_prev, self.hero, self.hero_fade = self.hero, None, 0.0
-        self.app.room = self.colors.get(self.hero[0], gfx.DEFAULT_ROOM) if self.hero else gfx.DEFAULT_ROOM
-        new = self.hero[1] if self.hero else None
-        if self.hero_prev and self.hero_fade < 1:
-            self.hero_prev[1].set_alpha(None if new else int(255 * (1 - self.hero_fade)))
-            s.blit(self.hero_prev[1], (0, 0))
-        if new:
-            new.set_alpha(int(255 * self.hero_fade) if self.hero_fade < 1 else None)
-            s.blit(new, (0, 0))
 
     def _draw_bar(self, s):
         """Top right: your profile, search, settings, battery, clock. Returns where it starts."""
@@ -450,7 +387,7 @@ class Home(Screen):
             return
         if self._ralib_index() is not None:
             cx, cy = gfx.W // 2, gfx.H // 2 - 40
-            gfx.blit_text(s, "No games yet", (cx, cy - 90), 36, gfx.TEXT, True, anchor="center")
+            gfx.blit_text(s, "No games yet", (cx, cy - 90), 36, gfx.TEXT, anchor="center")
             y = cy - 40
             for ln in gfx.wrap("Browse every game that has achievements and download one - it's unpacked "
                                "into the right folder automatically.", 20, 760, max_lines=3):
@@ -469,7 +406,7 @@ class Home(Screen):
                 gfx.blit_text(s, ln, (cx, y), 15, gfx.TEXT_FAINT, anchor="center")
                 y += 21
             return
-        gfx.blit_text(s, "No games found yet", (gfx.W // 2, gfx.H // 2 - 50), 34, gfx.TEXT, True, anchor="center")
+        gfx.blit_text(s, "No games found yet", (gfx.W // 2, gfx.H // 2 - 50), 34, gfx.TEXT, anchor="center")
         gfx.blit_text(s, f"Put your ROMs in the system folders inside {self.app.config['rom_dir']}",
                       (gfx.W // 2, gfx.H // 2), 20, gfx.TEXT_DIM, anchor="center", max_w=1100)
         gfx.blit_text(s, "e.g. roms/snes, roms/gba, roms/psx - then press Y to rescan.",

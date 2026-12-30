@@ -130,7 +130,7 @@ class Playing(Screen):
         cx, cy = gfx.W // 2, gfx.H // 2
         mins = int(self.seconds) // 60
         gfx.blit_text(s, "Now playing", (cx, cy - 70), 22, gfx.TEXT_DIM, anchor="center")
-        gfx.blit_text(s, self.game.display_title, (cx, cy - 20), 40, gfx.TEXT, True, max_w=1100, anchor="center")
+        gfx.blit_text(s, self.game.display_title, (cx, cy - 20), 44, gfx.TEXT, max_w=1100, anchor="center")
         gfx.blit_text(s, f"{self.game.system.name}  ·  {self.label}  ·  {mins} min", (cx, cy + 30), 20, gfx.TEXT_DIM,
                       anchor="center")
         combo = combo_label(self.app.input.pad_family, self.combos.combos.get("menu", ()))
@@ -165,6 +165,8 @@ class App:
         self._next_battery = 0.0
 
         self.room = gfx.DEFAULT_ROOM    # colour the room is heading for (the game on screen sets it)
+        self.store_games = {}           # RetroAchievements id -> Game, for games that aren't in the library
+        self.room_art = None            # path of the picture behind every screen (see room_background)
         self._room_now = [float(c) for c in self.room]
         gfx.set_room(self.room, self._accent())
         self._leaving = None            # [picture of the previous screen, seconds left]: it fades out
@@ -746,11 +748,20 @@ class App:
         gfx.set_room([round(c / 6) * 6 for c in self._room_now], self._accent())
 
     def room_background(self):
-        """Charcoal, with a hint of the game's colour from the top."""
+        """What the other screens stand on: the last game's art, far out of focus and dark. Without any,
+        charcoal with a hint of colour."""
+        art = self.room_art and self.images.derive(("room", gfx.W, gfx.H), self.room_art, self._out_of_focus)
+        if art:
+            return art
+
         def make():
             top, low = ((*(int(b + c * f) for b, c in zip(gfx.BG, gfx.room, strict=True)), 255) for f in (0.05, 0.0))
             return gfx.opaque(gfx.vgradient((gfx.W, gfx.H), top, low))
         return self.images.once(("room", gfx.room, gfx.W, gfx.H), make)
+
+    @staticmethod
+    def _out_of_focus(im):
+        return gfx.opaque(gfx.ambient(im, gfx.W, gfx.H, 0.17))
 
     def _watch_battery(self):
         if self.t >= self._next_battery:

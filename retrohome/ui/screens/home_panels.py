@@ -6,14 +6,14 @@ import pygame
 from ...progression import tally
 from ...retroach import media_url
 from .. import gfx, icons
-from ..widgets import button, focus, zone
+from ..widgets import focus, pill, round_button, zone
 from .achievements import about
 from .common import draw_icon_slot, fmt_hours, url_image
 
 EDGE, LEFT = 60, 112            # the line along the top starts at EDGE, everything below it at LEFT
 BUTTONS = ("a", "x", "y")       # Play, favourite, achievements
 CARDS = ["Continue hunting", "New on RetroAchievements", "Friends"]
-CARD_H, CARD_GAP, CARD = 92, 18, (19, 20, 26, 235)
+CARD_H, CARD_GAP = 92, 18
 PLAY_W, PLAY_H = 226, 54
 LOGO = (430, 150)               # the most room a logo gets
 
@@ -49,46 +49,43 @@ def _trim_logo(im):
     return gfx.fit(im, *LOGO)
 
 
-def draw_game(app, s, g, logo, fade, chosen, on_tap):
-    """Logo (or the name in plain letters), when and where it's from, its buttons, and how far you are."""
-    y = card_rect(0).y - 34 - PLAY_H
-    prog = app.ra.progress.get(g.ra_game_id)
-    kind = ", ".join(about("", prog, {}))
-    gfx.blit_text(s, kind, (LEFT, y - 32), 19, gfx.TEXT_DIM, anchor="midleft")
-    bottom = y - (58 if kind else 26)
+def draw_name(app, s, g, logo, fade, bottom):
+    """The game's logo standing on `bottom`, or its name in plain letters."""
     im = logo and app.images.derive(("logo",), logo, _trim_logo)
     if im and im.get_width() > 1:
         im.set_alpha(int(255 * fade))           # not None: that would draw its empty parts, too
-        s.blit(im, (LEFT, bottom - im.get_height()))
+        s.blit(im, (LEFT + round(14 * (1 - fade)), bottom - im.get_height()))
     else:
         _big_words(s, g.display_title, bottom)
 
+
+def draw_game(app, s, g, logo, fade, chosen, on_tap, y=None, kind=None, buttons=BUTTONS, main="Play"):
+    """Its name, what kind of game it is, its buttons (y: their top), and how far you are."""
+    y = card_rect(0).y - 34 - PLAY_H if y is None else y
+    prog = app.ra.progress.get(g.ra_game_id)
+    kind = ", ".join(about("", prog, {})) if kind is None else kind
+    gfx.blit_text(s, kind, (LEFT, y - 32), 19, gfx.TEXT_DIM, anchor="midleft")
+    draw_name(app, s, g, logo, fade, y - (58 if kind else 26))
     x = LEFT
-    for i, btn in enumerate(BUTTONS):
+    for i, btn in enumerate(buttons):
         if btn == "y" and not g.ra_game_id:
             continue
         on = chosen == i
-        r = pygame.Rect(x, y, PLAY_W if btn == "a" else 92, PLAY_H)
-        gfx.rrect(s, gfx.TEXT if on else (255, 255, 255, 46), r, PLAY_H / 2)
-        col = gfx.INK if on else gfx.TEXT
+        r = pygame.Rect(x, y, PLAY_W if btn == "a" else PLAY_H, PLAY_H)
         if btn == "a":
-            gfx.blit_text(s, "Play", r.center, 22, col, True, anchor="center")
+            pill(s, r, main, on, 21)
         else:
-            if not on:
-                button(app, s, btn, r.x + 17, r.centery)
             fav = btn == "x" and app.config.is_fav(g.id)
-            icons.draw(s, icons.heart if btn == "x" else icons.trophy, (r.centerx if on else r.right - 27, r.centery),
-                       22, gfx.RED if fav else col)
-        if on:
-            focus(r, PLAY_H / 2)
+            round_button(app, s, r.center, PLAY_H, icons.heart if btn == "x" else icons.trophy, btn, on,
+                         gfx.RED if fav else None)
         zone(r, lambda btn=btn: on_tap(btn))
         x = r.right + 12
     _numbers(app, s, g, prog, y + PLAY_H / 2)
 
 
 def _big_words(s, words, bottom):
-    for i, ln in enumerate(reversed(gfx.wrap(words, 46, min(760, gfx.W - 2 * LEFT), True, max_lines=2))):
-        gfx.blit_text(s, ln, (LEFT - 2, bottom + 6 - i * 52), 46, gfx.TEXT, True, anchor="bottomleft")
+    for i, ln in enumerate(reversed(gfx.wrap(words, 54, min(820, gfx.W - 2 * LEFT), max_lines=2))):
+        gfx.blit_text(s, ln, (LEFT - 3, bottom + 12 - i * 62), 54, gfx.TEXT, anchor="bottomleft")
 
 
 def draw_library(app, s, title, line):
@@ -97,8 +94,7 @@ def draw_library(app, s, title, line):
     _big_words(s, title, y - 58)
     gfx.blit_text(s, line, (LEFT, y - 32), 19, gfx.TEXT_DIM, anchor="midleft")
     r = pygame.Rect(LEFT, y, PLAY_W, PLAY_H)
-    gfx.rrect(s, (255, 255, 255, 46), r, PLAY_H / 2)
-    gfx.blit_text(s, "Open", r.center, 22, gfx.TEXT, True, anchor="center")
+    pill(s, r, "Open", False, 22)
     zone(r, lambda: app.act("a"))
 
 
@@ -128,7 +124,7 @@ def draw_cards(app, s, selected, on_tap):
     """Each says one thing: what to finish, what's new, who's around."""
     for i, (title, content) in enumerate(zip(CARDS, (_hunting, _new_set, _friend), strict=True)):
         r = card_rect(i)
-        gfx.rrect(s, CARD, r, 12)
+        gfx.card(s, r, radius=12)
         if i == selected:
             focus(r, 12)
         zone(r, lambda i=i: on_tap(i))
@@ -187,4 +183,4 @@ def draw_xp_bar(app, s, limit):
     y = gfx.H - 26
     gfx.level_badge(s, (LEFT + 12, y), prog.level, 26, number=False)
     x = gfx.blit_text(s, str(prog.level), (LEFT + 34, y), 17, gfx.TEXT, True, anchor="midleft").right + 16
-    gfx.progress_bar(s, (x, y - 2, min(card_rect(2).x - 24, limit) - x, 5), prog.frac)
+    gfx.progress_bar(s, (x, y - 1, min(card_rect(2).x - 24, limit) - x, 3), prog.frac)

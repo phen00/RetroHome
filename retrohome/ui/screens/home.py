@@ -1,6 +1,6 @@
-"""The home screen. Game art fills it; your games stand in a row like boxes on a shelf, each in the shape
-its box really had; everything else keeps out of the way. What's written over the
-art, the cards and the XP bar are in home_panels.py."""
+"""The home screen, from the top down: tabs and shortcuts on one line, a small row of games, and then the
+selected game's own page: its art over the whole screen, its logo, Play, and the cards. The tiles are
+small on purpose, so the art has the room. The page itself is in home_panels.py."""
 import time
 
 import pygame
@@ -10,8 +10,8 @@ from .. import gfx, icons
 from ..screen import Screen
 from ..widgets import focus, zone
 from .achievements import Achievements
-from .common import battery, box_surface, draw_icon_slot, url_image
-from .home_panels import CARDS, ROW_X, TITLE_Y, card_rect, draw_cards, draw_game_info, draw_xp_bar
+from .common import battery, draw_icon_slot, online_dot, tile_surface, url_image
+from .home_panels import BUTTONS, CARDS, EDGE, LEFT, draw_cards, draw_game, draw_heading, draw_library, draw_xp_bar
 from .library_grid import LibraryGrid
 from .newsets import NewSetsScreen
 from .profile import FRIENDS, Profile
@@ -21,7 +21,8 @@ from .setup import RASetup
 from .tracker import Tracker
 from .users import avatar
 
-TALL, SHORT, GAP = 244, 206, 20      # height of the selected box and the others; space between them
+BIG, SMALL, GAP = 138, 88, 10        # the selected tile and the others; space between them
+TILES_Y, BAR_Y = 88, 46              # top of the tiles; middle of the line above them
 SHOT_SECS = 7.0         # how long each background screenshot stays
 SETTLE = 0.35           # rest on a game this long before anything is fetched for it
 
@@ -34,10 +35,12 @@ class Home(Screen):
         self.cats = []
         self.cat_i = 0
         self.sel = {}           # cat key -> index
-        self.focus = "row"      # from the top down: bar | tabs | row | cards
+        self.focus = "row"      # from the top down: tabs, then the bar right of them | row | game | cards
         self.bar_i = 0
+        self.btn_i = 0          # which of the game's buttons
         self.track_i = 0
-        self.pos = 0.0          # which box is in front (between two while the shelf slides)
+        self.pos = 0.0          # which tile is in front (between two while the row slides)
+        self.logo_fade = 0.0
         self.tab_cam = 0.0      # how far the tabs are scrolled
         self.view = None        # canvas size the backdrop was made for
         self.lib_version = -1
@@ -119,10 +122,12 @@ class Home(Screen):
             elif a in ("down", "a"):
                 self.focus = "row"
         elif self.focus == "bar":
-            if a in ("left", "right"):
+            if a == "left" and self.bar_i == 0:
+                self.focus = "tabs"
+            elif a in ("left", "right"):
                 self.bar_i = max(0, min(len(self.shortcuts) - 1, self.bar_i + (1 if a == "right" else -1)))
             elif a in ("down", "b"):
-                self.focus = "tabs"
+                self.focus = "row"
             elif a == "a":
                 self.shortcuts[self.bar_i][2]()
         elif self.focus == "row":
@@ -133,7 +138,7 @@ class Home(Screen):
             elif a == "up":
                 self.focus = "tabs"
             elif a == "down":
-                self.focus = "cards"
+                self.focus, self.btn_i = ("game", 0) if self.cur_game() else ("cards", self.btn_i)
             elif a == "a":
                 g = self.cur_game()
                 if g:
@@ -142,43 +147,54 @@ class Home(Screen):
                 if not self.games and self._ralib_index() is not None:
                     self.cat_i = self._ralib_index()        # nothing here yet: go and get some games
                 self._open_grid()
-            elif a == "y":
-                g = self.cur_game()
-                if g:
-                    self._open_achievements(g)
-                elif not self.app.library.all:
-                    self.app.rescan()
-                    self.app.toast("Rescanning…")
-            elif a == "x":
-                g = self.cur_game()
-                if g:
-                    self.app.config.toggle_fav(g.id)
-                    self.app.toast(("Added to" if self.app.config.is_fav(g.id) else "Removed from") + " Favourites")
-                    self.app.library.version += 1
+            elif a in ("x", "y"):
+                self._game_button(a)
+        elif self.focus == "game":
+            if a in ("left", "right"):
+                self.btn_i = max(0, min(len(BUTTONS) - 1, self.btn_i + (1 if a == "right" else -1)))
+            elif a in ("up", "b"):
+                self.focus = "row"
+            elif a == "down":
+                self.focus = "cards"
+            elif a in ("x", "y"):
+                self._game_button(a)
+            elif a == "a":
+                if BUTTONS[self.btn_i] == "a":
+                    self.app.launch(self.cur_game())
+                else:
+                    self._game_button(BUTTONS[self.btn_i])
         elif self.focus == "cards":
             if a in ("left", "right"):
                 self.track_i = max(0, min(len(CARDS) - 1, self.track_i + (1 if a == "right" else -1)))
-            elif a == "up":
-                self.focus = "row"
+            elif a in ("up", "b"):
+                self.focus = "game" if a == "up" and self.cur_game() else "row"
             elif a == "a":
                 self._open_tracker()
             elif a == "y":
                 self.app.ra.refresh(force=True)
                 self.app.toast("Refreshing achievements…")
 
+    def _game_button(self, a):
+        """X: favourite. Y: achievements."""
+        g = self.cur_game()
+        if a == "y" and g:
+            self._open_achievements(g)
+        elif a == "y" and not self.app.library.all:
+            self.app.rescan()
+            self.app.toast("Rescanning…")
+        elif a == "x" and g:
+            self.app.config.toggle_fav(g.id)
+            self.app.toast(("Added to" if self.app.config.is_fav(g.id) else "Removed from") + " Favourites")
+            self.app.library.version += 1
+
     @property
     def shortcuts(self):
         """The bar: [(name, icon or None, what it does)]. Your profile comes first."""
         app = self.app
-        out = [("Profile", None, lambda: app.push(Profile(app))),
-               ("Game library", icons.library, self._open_every_game)]
+        out = [("Profile", None, lambda: app.push(Profile(app)))]
         if app.ra.enabled:
-            out += [("RetroAchievements library", icons.trophy, lambda: app.push(ConsoleList(app))),
-                    ("Search for games", icons.search, lambda: app.push(ConsoleList(app, search=True)))]
+            out.append(("Search", icons.search, lambda: app.push(ConsoleList(app, search=True))))
         return [*out, ("Settings", icons.gear, lambda: app.push(Settings(app)))]
-
-    def _open_every_game(self):
-        self.app.push(LibraryGrid(self.app, on_pick=self._picked_from_grid))
 
     def _snap(self):
         """Another tab: show its row in place instead of sliding there."""
@@ -243,6 +259,10 @@ class Home(Screen):
         g = self.cur_game()
         if (g and g.id) != self.on_game:
             self.on_game, self.rest, self.shot_t, self.shot_i = g and g.id, 0.0, 0.0, 0
+            self.logo_fade = 0.0
+            if not g and self.focus == "game":
+                self.focus = "row"
+        self.logo_fade = min(1.0, self.logo_fade + dt * 5)
         self.rest += dt
         self.shot_t += dt
         if self.shot_t > SHOT_SECS:
@@ -266,23 +286,32 @@ class Home(Screen):
     # ------------------------------------------------------------ drawing
     def draw(self, s):
         self._draw_hero(s)
-        self._draw_tabs(s)
-        self._draw_bar(s)
+        self._draw_tabs(s, self._draw_bar(s))
         if not self.cats or (not self.games and not self.on_ralib):
             self._draw_empty(s)
             return
         self._draw_row(s)
         g = self.cur_game()
         if g:
-            draw_game_info(self.app, s, g, self.focus == "row")
+            logo = self.app.artwork.logo(g) if self.app.artwork and self.settled else None
+            draw_game(self.app, s, g, logo, self.logo_fade, self.btn_i if self.focus == "game" else None,
+                      self._tap_button)
+        elif self.on_ralib:
+            draw_library(self.app, s, "RetroAchievements library", "Every game with achievements, on every console")
+        else:
+            n = len(self.games)
+            draw_library(self.app, s, "Game library", f"{n} game{'s' if n != 1 else ''}")
         draw_cards(self.app, s, self.track_i if self.focus == "cards" else None, self._tap_card)
         status = self.app.library.scan_status or self.app.ra.match_status
         if status:
-            gfx.blit_text(s, status, (ROW_X, gfx.H - 20), 15, gfx.TEXT_FAINT, anchor="midleft",
-                          max_w=max(100, self.app.hints_left(self.hints()) - 40 - ROW_X))
+            gfx.blit_text(s, status, (LEFT, gfx.H - 26), 15, gfx.TEXT_FAINT, anchor="midleft",
+                          max_w=max(100, self.app.hints_left(self.hints()) - 40 - LEFT))
         else:
             # the same length whatever is selected: leave room for the widest prompts shown here
             draw_xp_bar(self.app, s, min(self.app.hints_left(h) for h in self.PROMPTS.values()) - 30)
+
+    def _tap_button(self, btn):
+        self.app.act(btn) if btn != "a" else self.app.launch(self.cur_game())
 
     def _tap_card(self, i):
         self.focus, self.track_i = "cards", i
@@ -299,11 +328,22 @@ class Home(Screen):
         return art.get(g), False
 
     def _shade(self):
-        """Darkens the picture where text goes: the left, the bottom, and a little everywhere."""
+        """Darkens the picture where text goes, and leaves the middle and right of it alone."""
+        def ease(t):
+            t = max(0.0, min(1.0, t))
+            return t * t * (3 - 2 * t)
+
         def make():
-            shade = gfx.vgradient((gfx.W, gfx.H), (11, 11, 13, 0), (11, 11, 13, 245))
-            shade.blit(gfx.hgradient((gfx.W, gfx.H), (11, 11, 13, 215), (11, 11, 13, 0)), (0, 0))
-            return shade
+            # worked out for a small picture and stretched, so there are no edges where a fade begins
+            w, h = 96, 60
+            small = pygame.Surface((w, h), pygame.SRCALPHA)
+            for y in range(h):
+                for x in range(w):
+                    u, v = x / (w - 1), y / (h - 1)
+                    light = 0.9 * (1 - 0.86 * ease(1 - v / 0.5)) * (1 - 0.97 * ease((v - 0.42) / 0.62))
+                    light *= 1 - 0.62 * ease(1 - u / 0.75)
+                    small.set_at((x, y), (8, 9, 13, round(255 * (1 - light))))
+            return gfx.scale_to(small, (gfx.W, gfx.H))
         return self.app.images.once(("home_shade", gfx.W, gfx.H), make)
 
     def _backdrop(self, path, im, shot):
@@ -319,7 +359,9 @@ class Home(Screen):
         view = (gfx.W, gfx.H, gfx.K)
         if view != self.view:           # window or screen shape changed
             self.view, self.hero, self.hero_prev = view, None, None
-        path, shot = self._hero_picture(self.cur_game())
+        # a library tile has no art of its own: borrow the nearest game's
+        path, shot = self._hero_picture(self.cur_game() or next((x[2][-1 if x is self.cats[self.cat_i] else 0]
+                                        for x in (self.cats[self.cat_i:self.cat_i + 1] + self.cats) if x[2]), None))
         current = self.hero[0] if self.hero else None
         if path and path != current:
             surf = self.app.images.derive(("hero", gfx.W, gfx.H), path, lambda im: self._backdrop(path, im, shot))
@@ -337,46 +379,48 @@ class Home(Screen):
             s.blit(new, (0, 0))
 
     def _draw_bar(self, s):
-        """Your profile and shortcuts at the left, battery and clock at the right."""
-        clock = gfx.blit_text(s, time.strftime("%H:%M"), (gfx.W - ROW_X, 45), 22, gfx.TEXT, True, anchor="midright")
-        battery(self.app, s, clock.x - 22, 45)
-        p, x = self.app.ra.profile, ROW_X
-        if p:
-            draw_icon_slot(s, (x, 22, 46, 46),
-                           url_image(self.app, media_url(p.get("UserPic", "")), 46, circle=True), 23)
-        else:
-            avatar(self.app, s, self.app.config.profile, (x + 23, 45), 46)
-        rects = [pygame.Rect(x, 22, 46, 46)]
-        x += 74
-        for _, icon, _ in self.shortcuts[1:]:
-            r = pygame.Rect(x, 22, 46, 46)
-            icons.draw(s, icon, r.center, 22, gfx.TEXT)
-            rects.append(r)
-            x += 60
-        for i, (r, (_, _, then)) in enumerate(zip(rects, self.shortcuts, strict=True)):
-            zone(r, then)
-            if self.focus == "bar" and i == self.bar_i:
-                focus(r, 23)
-                gfx.blit_text(s, self.shortcuts[i][0], (x + 6, 45), 17, gfx.TEXT, True, anchor="midleft")     # its name
+        """Top right: your profile, search, settings, battery, clock. Returns where it starts."""
+        clock = gfx.blit_text(s, time.strftime("%H:%M"), (gfx.W - EDGE, BAR_Y), 23, gfx.TEXT, anchor="midright")
+        x = battery(self.app, s, clock.x - 26, BAR_Y)
+        app, items = self.app, self.shortcuts
+        x -= (28 if x < clock.x - 26 else 4) + 54 * len(items)
+        start, p = x, app.ra.profile
+        for i, (name, icon, then) in enumerate(items):
+            r = pygame.Rect(x + 54 * i + 6, BAR_Y - 20, 40, 40)
+            on = self.focus == "bar" and i == self.bar_i
+            if icon:
+                icons.draw(s, icon, r.center, 23, gfx.TEXT if on else gfx.TEXT_DIM)
+            elif p:
+                draw_icon_slot(s, r, url_image(app, media_url(p.get("UserPic", "")), 40, circle=True), 20)
+                online_dot(s, (r.right - 5, r.bottom - 5), 4, behind=(12, 13, 18))
+            else:
+                avatar(app, s, app.config.profile, r.center, 40)
+            zone(r.inflate(12, 16), then)
+            if on:
+                focus(r.inflate(4, 4), 22)
+                gfx.blit_text(s, name, (r.centerx, r.bottom + 16), 15, gfx.TEXT, anchor="center")
+        return start
 
-    def _draw_tabs(self, s):
-        """Home, the RA Library, favourites and every console, just above the row."""
+    def _draw_tabs(self, s, limit):
+        """Home, the RA Library, favourites and every console, along the top. Only whole words: the line
+        moves along when the chosen one wouldn't fit."""
         cats = self.cats or [("home", "Home", [])]
-        widths = [gfx.measure(label, 19, True)[0] + 28 for _, label, _ in cats]
-        left, limit, y = ROW_X - 14, gfx.W - 40, self.shelf_y - TALL - 60
         sel = min(self.cat_i, len(cats) - 1)
-        end = left + sum(widths[:sel + 1])                  # right edge of the chosen tab
-        self.tab_cam += (max(0, end - limit) - self.tab_cam) * 0.25
+        widths = [gfx.measure(label, 22, i == sel)[0] + 34 for i, (_, label, _) in enumerate(cats)]
+        left = EDGE - 17
+        end = left + sum(widths[:sel + 1])
+        if sel < len(cats) - 1:
+            end += widths[sel + 1]                          # the next one stays in sight
+        self.tab_cam += (max(0, end - limit) - self.tab_cam) * (0.25 if self.app.config["animations"] else 1)
         x = left - self.tab_cam
         for i, (_, label, _) in enumerate(cats):
-            r = pygame.Rect(x, y, widths[i], 38)
+            r = pygame.Rect(x, BAR_Y - 20, widths[i], 40)
             x += widths[i]
-            if r.right < 0 or r.x > gfx.W:
+            if r.x < left - 4 or r.right > limit + 4:
                 continue
-            gfx.blit_text(s, label, (r.centerx, r.centery - 2), 19, gfx.TEXT if i == sel else gfx.TEXT_DIM, True,
-                          anchor="center")
+            gfx.blit_text(s, label, r.center, 22, gfx.TEXT if i == sel else gfx.TEXT_DIM, i == sel, anchor="center")
             if i == sel and self.focus == "tabs":
-                focus(r, 6)
+                focus(r.inflate(-10, 0), 10)
             zone(r, lambda i=i: self._tap_tab(i))
 
     def _tap_tab(self, i):
@@ -434,7 +478,8 @@ class Home(Screen):
     PROMPTS = {"cards": [("a", "Open"), ("y", "Refresh"), ("start", "Quick menu")],
                "tabs": [("a", "Choose"), ("select", "Library"), ("start", "Quick menu")],
                "bar": [("a", "Open"), ("start", "Quick menu")],
-               "row": [("select", "Library"), ("start", "Quick menu")]}    # a game's own prompts are next to Play
+               "game": [("a", "Select"), ("start", "Quick menu")],
+               "row": [("a", "Play"), ("select", "Library"), ("start", "Quick menu")]}
 
     def hints(self):
         if not self.cats:
@@ -445,60 +490,51 @@ class Home(Screen):
             return [("a", "Open RA Library"), ("y", "Rescan"), ("start", "Quick menu")]
         return [("a", "Open"), ("start", "Quick menu")]     # the RA Library or the grid of every game
 
-    @property
-    def shelf_y(self):
-        """Where the boxes stand."""
-        return card_rect(0).y - 26
+    def _tiles(self):
+        """[(index, rect)] of the tiles on screen. The selected one is at the left, a little larger; the
+        ones before it slide away past the edge."""
+        lo = int(self.pos)
 
-    def _box(self, i, h):
-        """Box number i at a height (the one after the last game opens the library)."""
-        if i < len(self.games):
-            return box_surface(self.app, self.games[i], h)
-        return None
+        def size(i):
+            return SMALL + (BIG - SMALL) * max(0.0, 1 - abs(i - self.pos))
+        x = LEFT - (self.pos - lo) * (SMALL + GAP)
+        i, x0 = lo, x
+        while i > 0 and x0 > 0:
+            i -= 1
+            x0 -= size(i) + GAP
+        out = []
+        while i <= len(self.games) and x0 < gfx.W:
+            n = round(size(i))
+            out.append((i, pygame.Rect(round(x0), TILES_Y, n, n)))
+            x0 += size(i) + GAP
+            i += 1
+        return out
 
     def _draw_row(self, s):
-        """The selected game's box stands in front at the left, a little larger; the shelf slides past."""
-        n, base = len(self.games), self.shelf_y
-        lo = int(self.pos)
-        frac = self.pos - lo
-
-        def height(i):
-            return round(SHORT + (TALL - SHORT) * max(0.0, 1 - abs(i - self.pos)))
-
-        def width(i):
-            box = self._box(i, SHORT)
-            return round((box.get_width() if box else SHORT * 0.72) * height(i) / SHORT)
-        # start with the box that's leaving on the left, so the one in front lands exactly on the margin
-        x = ROW_X - frac * (width(lo) + GAP)
-        i = lo
-        if lo > 0:
-            i, x = lo - 1, x - width(lo - 1) - GAP
-        while i <= n and x < gfx.W:
-            w, h = width(i), height(i)
-            r = pygame.Rect(round(x), base - h, w, h)
-            x += w + GAP
+        n = len(self.games)
+        for i, r in self._tiles():
             zone(r, lambda i=i: self._tap_tile(i))
-            if i == self.idx and self.focus == "row":
-                focus(r, 4)
-            if i == n:
-                gfx.rrect(s, (255, 255, 255, 30), r, 4)
-                icons.draw(s, icons.trophy if self.on_ralib else icons.library, r.center, 48, gfx.TEXT)
+            radius = round(14 + 6 * (r.w - SMALL) / (BIG - SMALL))
+            if i == n:                          # the last tile opens the library
+                gfx.rrect(s, (30, 32, 39, 225), r, radius)
+                icons.draw(s, icons.trophy if self.on_ralib else icons.library, r.center, r.w * 0.36, gfx.TEXT)
+            elif r.w in (BIG, SMALL):
+                s.blit(tile_surface(self.app, self.games[i], r.w, radius), r)
             else:
-                box = self._box(i, h if h in (TALL, SHORT) else TALL)
-                s.blit(box if h in (TALL, SHORT) else gfx.scale_to(box, (w, h)), r)
-            i += 1
-        if self.idx == n:
-            self._library_words(s)
+                s.blit(gfx.scale_to(tile_surface(self.app, self.games[i], BIG, 20), r.size), r)
+            if i == self.idx:
+                if self.focus == "row":
+                    focus(r, radius)
+                self._draw_name(s)
+
+    def _draw_name(self, s):
+        """The selected tile's name, beside it and under the others."""
+        g = self.cur_game()
+        if g:
+            draw_heading(s, g, LEFT + BIG + 16, TILES_Y + SMALL + 28)
 
     def _tap_tile(self, i):
         here = self.focus == "row" and i == self.idx
         self.focus, self.idx = "row", i
         if here:
             self.app.act("a")
-
-    def _library_words(self, s):
-        title, line = "Game library", f"All {len(self.games)} games side by side"
-        if self.on_ralib:
-            title, line = "RetroAchievements library", "Find any game with achievements, on any console"
-        gfx.blit_text(s, title, (ROW_X - 2, TITLE_Y), 54, gfx.TEXT, True, anchor="midleft")
-        gfx.blit_text(s, line, (ROW_X, TITLE_Y + 36), 19, gfx.TEXT_DIM)

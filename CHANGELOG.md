@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 — 2026-12-30
+- **New home screen:** a small row of games on top, and the selected game fills the rest with its art, its own
+  logo, Play and how far you are. Press down to go into a game's page and on to the cards
+- Backgrounds are screenshots of the game being played, no longer title screens with the name in them
+- Uses the logos and fan art from EmuDeck's and ES-DE's scrapers if you have them
+
 ## 1.2.0 — 2026-12-30
 **Emulators**
 - RetroHome installs the emulators your games need and keeps them up to date. EmuDeck is now optional; if you

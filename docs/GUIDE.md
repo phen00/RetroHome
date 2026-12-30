@@ -99,14 +99,19 @@ a game's achievement list (even for games not in your library) and X jumps to it
 
 From top to bottom:
 
-* **The bar** – your profile, the game library, the RA Library, search and settings
-* **The selected game** – Play, favourite (X) and achievements (Y)
-* **Tabs** – Home, the RA Library, favourites and every console you have games for (LB/RB from anywhere)
-* **The shelf** – your games, as boxes in their real shapes
-* **Three cards** – *Continue hunting* (the game you were last working on; opens the achievement
-  tracker), *New on RetroAchievements* (the newest achievement sets, refreshed hourly) and *Friends*
-  (who's playing right now)
+* **Tabs** – Home, the RA Library, favourites and every console you have games for (LB/RB from anywhere).
+  To the right of them: your profile, search and settings
+* **Your games** – press A to play one
+* **The selected game's page** – its art over the whole screen, its logo if there is one, and how long you've
+  played and how many achievements you have. Press down for its buttons: Play, favourite and achievements
+  (X and Y work from the row, too)
+* **Three cards**, one more down – *Continue hunting* (the game you were last working on; opens the
+  achievement tracker), *New on RetroAchievements* (the newest achievement sets, refreshed hourly) and
+  *Friends* (who's playing right now)
 * **Your level and XP** along the bottom
+
+**Better pictures.** Backgrounds are screenshots of the game. If you scrape your games with EmuDeck's or
+ES-DE's scraper, RetroHome uses that artwork instead: *fanart* as the background and *marquees* as the logo.
 
 **Start** opens the quick menu here and on every other main screen. So does the Xbox / PS button, where
 the system doesn't keep it for itself.

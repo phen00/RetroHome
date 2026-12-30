@@ -40,12 +40,15 @@ def fmt_hours(secs):
 
 
 def tile_surface(app, game, size, radius=14):
-    """Square game tile: art fitted over a blurred copy of itself, or a placeholder."""
+    """Square game tile. A box that isn't square loses a sliver at its long ends and stands on a dark,
+    blurred copy of itself, so the whole tile is art but nobody's title is cut off."""
     def make(im):
         base = gfx.blur(gfx.cover(im, size, size), 10)
-        gfx.dim(base, (0, 0, 0, 90))
-        fitted = gfx.fit(im, size - 12, size - 12)
-        base.blit(fitted, fitted.get_rect(center=(size // 2, size // 2)))
+        gfx.dim(base, (0, 0, 0, 110))
+        w, h = im.get_size()
+        k = size * min(1.1, max(w, h) / min(w, h)) / max(w, h)
+        art = gfx.scale_to(im, (w * k, h * k))
+        base.blit(art, art.get_rect(center=(size / 2, size / 2)))
         return gfx.round_corners(base, radius)
     art = app.artwork.get(game) if app.artwork else None
     tile = art and app.images.derive(("tile", size, radius), art, make)

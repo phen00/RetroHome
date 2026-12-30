@@ -29,7 +29,7 @@ AWARD_PLATINUM = "platinum"
 
 AWARD_INFO = {
     AWARD_MYTHIC: dict(name="Mythic", desc="Every achievement unlocked in hardcore", base=1500, per=60, rank=4,
-                       color=(255, 92, 170), color2=(120, 210, 255)),
+                       color=(246, 204, 104), color2=(186, 130, 44)),
     AWARD_PLATINUM: dict(name="Platinum", desc="Game beaten", base=500, per=20, rank=3,
                          color=(210, 225, 240), color2=(140, 160, 190)),
 }

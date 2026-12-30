@@ -23,8 +23,8 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     d.press("down", "y", "y", "y", "b", "select")
     assert d.screen == "LibraryGrid"
     d.press("right", "down", "x", "rb", "lb", "b", "start")
-    assert d.screen == "Settings"
-    d.press(*["down"] * 24, "b", "down", "a")
+    assert d.screen == "QuickMenu"
+    d.press("up", "down", "b", "down", "a")
     assert d.screen == "Tracker"
     d.press("rb", "down", "rb", "rb", "b", "right", "a")
     assert d.screen == "NewSetsScreen"
@@ -43,12 +43,225 @@ def test_whole_app_at_every_screen_size(make_app, roms, size):
     assert d.screen == "Home"
 
 
+def test_top_bar(make_app, roms):
+    d = make_app(roms)
+    home = d.app.top
+    d.press("up", *["right"] * (len(home.cats) - 1))
+    assert home.focus == "tabs"
+    d.press("right", "a")                           # past the last console: your profile
+    assert d.screen == "Profile"
+    d.press("b")
+    for steps, screen in ((1, "LibraryGrid"), (2, "ConsoleList"), (4, "Settings")):
+        home.focus, home.bar_i = "tabs", 0
+        d.press("up", *["right"] * steps, "a")
+        assert d.screen == screen
+        d.press("b")
+    home.focus = "bar"
+    d.press("down", "down")
+    assert home.focus == "row"
+
+
+def test_search_from_the_top_bar(make_app, roms):
+    d = make_app(roms)
+    home = d.app.top
+    home.focus, home.bar_i = "bar", 3
+    d.press("a")
+    d.settle(until=lambda: d.screen == "Keyboard")
+    d.press("select", "b")
+    assert d.screen == "Home"
+
+
+def test_quick_menu(make_app, roms):
+    d = make_app(roms)
+    d.press("y", "guide")                           # over another screen, with the Xbox / PS button
+    assert d.screen == "QuickMenu"
+    menu = d.app.top
+    labels = [i[0] for i in menu.items]
+    menu.sel = labels.index("Settings")
+    d.press("a")
+    assert [type(x).__name__ for x in d.app.stack] == ["Home", "Settings"]
+    d.press("start")
+    d.app.top.sel = 0
+    d.press("a")
+    assert d.screen == "Home"
+    d.press("start")
+    d.app.top.sel = len(d.app.top.items) - 1
+    d.press("a")
+    assert d.screen == "Dialog" and "Quit" in d.app.top.title
+
+
+def test_settings(make_app, roms):
+    d = make_app(roms)
+    from retrohome.ui import gfx
+    from retrohome.ui.screens.settings import Settings
+    d.app.push(Settings(d.app))
+    top = d.app.top
+    for i in range(len(top.categories)):            # every category can be drawn
+        top._show(i)
+        d.step()
+
+    def choose(category, label):
+        top._show([c[0] for c in top.categories].index(category))
+        top.inside, top.sel = True, [r.label for r in top.rows].index(label)
+        d.press("a")
+    choose("Screen and sound", "Animations")
+    assert d.app.config["animations"] is False
+    choose("Screen and sound", "Highlight colour")
+    d.step()
+    assert d.app.config["accent"] == "green" and gfx.accent == gfx.ACCENTS["green"][1]
+    choose("Screen and sound", "Button names")
+    assert d.app.input.pad_family == d.app.config["button_names"] == "steam"
+    choose("Screen and sound", "Window size")
+    assert d.app.window_size() == (1440, 900)
+    d.press("x")
+    assert d.app.window_size() == (1280, 800)
+    choose("System", "Look for updates by itself")
+    assert d.app.config["auto_update_check"] is True
+    choose("Emulators and browser", "Check emulators")
+    assert d.screen == "Menu"
+    d.press("b", "b", "b")
+    assert d.screen == "Home"
+
+
+# ---------------------------------------------------------------- touch
+def finger(kind, pos, **kw):
+    import pygame
+    return pygame.event.Event(kind, pos=pos, **kw)
+
+
+def tap(d, pos):
+    import pygame
+    d.app.handle_event(finger(pygame.MOUSEBUTTONDOWN, pos, button=1))
+    d.app.handle_event(finger(pygame.MOUSEBUTTONUP, pos, button=1))
+    d.step()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (2560, 1440)], ids=["deck", "1440p"])
+def test_touch(make_app, roms, monkeypatch, size):
+    import pygame
+
+    from retrohome.ui import gfx
+    from retrohome.ui.screens.home_panels import card_rect
+    d = make_app(roms, size=size)
+    home = d.app.top
+    played = []
+    monkeypatch.setattr(d.app, "launch", lambda g, disc_path=None: played.append(g.title))
+
+    def at(x, y):
+        return round(x * gfx.K), round(y * gfx.K)
+    d.step()
+    d.settle()
+    second = at(420, home.shelf_y - 40)             # part of the second box
+    tap(d, second)
+    assert home.idx == 1 and not played             # first tap selects...
+    tap(d, second)
+    assert played == [home.cur_game().title]        # ...the next one plays
+    tap(d, at(*card_rect(2).center))
+    assert d.screen == "Profile"
+    d.app.handle_event(finger(pygame.MOUSEBUTTONDOWN, at(400, 600), button=1))
+    d.app.handle_event(finger(pygame.MOUSEMOTION, at(400, 500), rel=(0, -100), buttons=(1, 0, 0)))
+    assert d.app.top.sel == 1                       # dragging scrolls the list...
+    before = d.screen
+    d.app.handle_event(finger(pygame.MOUSEBUTTONUP, at(400, 500), button=1))
+    assert d.screen == before                       # ...and lifting the finger opens nothing
+    tap(d, at(gfx.W - 60, gfx.H - 22))              # the "Back" prompt
+    assert d.screen == "Home"
+
+
+def test_touch_keyboard_and_dialog(make_app, roms):
+    from retrohome.ui import gfx, widgets
+    from retrohome.ui.screens.keyboard import Keyboard
+    d = make_app(roms)
+    d.app.push(Keyboard(d.app, "Name"))
+    d.step()
+    for ch in "ok":
+        r = next(r for r, fn in widgets.ZONES if fn.__defaults__ and fn.__defaults__[0] == ch)
+        tap(d, r.center)
+    assert d.app.top.value == "ok"
+    d.app.pop()
+    chosen = []
+    d.app.dialog("Sure?", "", [("Yes", lambda: chosen.append("yes")), ("No", lambda: chosen.append("no"))])
+    d.step()
+    tap(d, widgets.ZONES[0][0].center)
+    assert chosen == ["no"] and gfx.K == 1
+
+
+# ---------------------------------------------------------------- Steam Deck
+def test_battery(make_app, roms, monkeypatch):
+    import types
+
+    import pygame
+    d = make_app(roms)
+    state = types.SimpleNamespace(battery_percent=9, plugged_in=False)
+    monkeypatch.setattr(pygame.system, "get_power_state", lambda: state)
+    d.app._next_battery = 0
+    d.step()
+    assert d.app.battery is state
+    state.battery_percent = None                    # a desktop PC
+    d.app._next_battery = 0
+    d.step()
+    assert d.app.battery is None
+
+
+def test_sleeping_mid_game_is_not_play_time(make_app, roms, monkeypatch):
+    d = make_app(roms)
+    launch_with(d, monkeypatch, "import time; time.sleep(0.3)")
+    d.app.top.idx = top_games(d).index("Chrono Trigger")
+    d.press("a")
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 8 * 3600)        # the clock jumped: it slept for 8 hours
+    d.settle(until=lambda: d.screen != "Playing")
+    assert d.app.config.playtime("snes/Chrono Trigger (USA).sfc") < 60
+
+
+def test_docking_changes_the_screen_size(make_app, roms, monkeypatch):
+    import pygame
+    d = make_app(roms)
+    d.app.config.data["fullscreen"] = True
+    opened = []
+    monkeypatch.setattr(d.app, "_open_display", lambda full, size=None: opened.append(full))
+    d.app.handle_event(pygame.event.Event(pygame.WINDOWSIZECHANGED, x=1280, y=800))
+    assert not opened
+    d.app.handle_event(pygame.event.Event(pygame.WINDOWSIZECHANGED, x=1920, y=1080))
+    assert opened == [True]
+
+
+def test_sounds_stop_for_the_emulator(make_app, roms, monkeypatch):
+    d = make_app(roms)
+    launch_with(d, monkeypatch, "import time; time.sleep(0.2)")
+    assert d.app.sounds._on
+    d.press("a")
+    if d.screen == "DiscPicker":
+        d.press("a")
+    assert not d.app.sounds._on
+    d.settle(until=lambda: not d.app.playing)
+    assert d.app.sounds._on
+
+
+def test_start_up_screen(make_app, roms):
+    d = make_app(signed_in=None)
+    d.app.config.data["rom_dir"] = str(roms)
+    d.app.start(splash=True)
+    d.step()
+    assert d.screen == "Splash"
+    d.settle(until=lambda: d.screen == "UserSelect")
+
+
+def test_backdrop_settles_at_every_scale(make_app, roms):
+    """At some sizes (4K) the background used to restart its fade on every single frame."""
+    for size in ((1280, 800), (1366, 768), (3840, 2160)):
+        d = make_app(roms, size=size)
+        home = d.app.top
+        d.settle(until=lambda home=home: home.hero and home.hero_fade >= 1)
+
+
 def test_only_games_with_achievements_until_switched_on(make_app, roms):
     d = make_app(roms)
     assert "Unknown Homebrew Thing" not in top_games(d)
     d.app.config["show_all_games"] = True
     d.step()
     assert "Unknown Homebrew Thing" in top_games(d)
+    assert "The Legend of Zelda: A Link to the Past" in [g.display_title for g in d.app.top.games]
 
 
 def test_favourites_and_tabs(make_app, roms):
@@ -166,8 +379,8 @@ def test_pin(make_app, roms):
     from retrohome.accounts import hash_pin
     d = make_app(roms, signed_in=False)
     d.app.config.profile["pin"] = hash_pin("1234")
-    d.press("start", "a")
-    assert d.screen == "UserSelect"
+    from retrohome.ui.screens.users import UserSelect
+    d.app.push(UserSelect(d.app))
     for typed, screen in (("9999", "UserSelect"), ("1234", "Home")):
         d.press("a")
         d.app.top.value = typed
@@ -319,15 +532,30 @@ def test_owned_games_play_instead_of_opening_the_browser(make_app, roms, browser
     assert d.screen == "Dialog" and "Mystery Console" in d.app.top.body
 
 
-def test_about_this_game(make_app, roms):
-    from retrohome.ui.screens.home_panels import about_rows
+def test_about_a_game(make_app, roms):
+    from retrohome.ui.screens.achievements import about
     d = make_app(roms)
     d.app.top.idx = top_games(d).index("Chrono Trigger")
+    d.press("y")
     d.settle(until=lambda: d.app.ra.game_times(319))
-    assert about_rows(d.app.ra.progress[319], d.app.ra.game_times(319)) == [
-        ("Genre", "Role-Playing Game"), ("Developer", "Square"), ("Released", "1995"), ("Players", "41,250"),
-        ("To beat", "About 18 hours"), ("To master", "About 31 hours")]
-    assert about_rows({"Genre": None, "Released": None}, {}) == []
+    assert about("Super Nintendo", d.app.ra.progress[319], d.app.ra.game_times(319)) == [
+        "Super Nintendo", "Role-Playing Game", "1995", "about 18 hours to beat"]
+    assert about("SNES", None, {"beat": 2000}) == ["SNES", "about 35 minutes to beat"]
+
+
+def test_boxes_keep_their_shape(make_app, roms):
+    """SNES boxes are wide, Wii ones tall; only shapes no real box has are cropped."""
+    import pygame
+
+    from retrohome.ui.screens.common import box_surface
+    d = make_app(roms)
+    g = d.app.top.games[0]
+    for size, width in (((700, 490), 286), ((420, 600), 140), ((2000, 200), 320)):
+        path = roms / f"{size}.png"
+        pygame.image.save(pygame.Surface(size), path)
+        d.app.artwork.state[g.id] = path
+        d.app.images.new_frame()
+        assert box_surface(d.app, g, 200).get_size() == (width, 200)
 
 
 def test_scrolling_past_games_does_not_fetch_each_one(make_app, roms, web):

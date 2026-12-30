@@ -11,10 +11,10 @@ from ...padstyle import text_label
 from ...retroach import RAError, media_url
 from .. import gfx
 from ..screen import Screen
-from ..widgets import list_rows, move, pills, row_box
+from ..widgets import list_rows, move, row_box, tabs, tap_row, zone
 from .achievements import Achievements
 from .browser_host import get_game
-from .common import draw_icon_slot, fmt_int, url_image
+from .common import draw_icon_slot, url_image
 from .keyboard import Keyboard
 
 
@@ -24,7 +24,7 @@ def game_row(app, s, r, g, right_w):
                    url_image(app, media_url(g.get("ImageIcon", "")), 44, radius=6), 6)
     w = r.w - 64 - right_w
     gfx.blit_text(s, g.get("Title", ""), (r.x + 64, r.y + 7), 18, gfx.TEXT, True, max_w=w)
-    line = f"{g.get('NumAchievements', 0)} achievements  ·  {fmt_int(g.get('Points', 0))} points"
+    line = f"{g.get('NumAchievements', 0)} achievements"
     gfx.blit_text(s, line, (r.x + 64, r.y + 31), 14, gfx.TEXT_DIM, max_w=w)
 
 
@@ -39,10 +39,12 @@ def play_or_get(app, g, folder, console):
 
 # ---------------------------------------------------------------- consoles
 class ConsoleList(Screen):
+    quick_menu = True
     CW, CH, GAP = 216, 150, 18
 
-    def __init__(self, app):
+    def __init__(self, app, search=False):
         super().__init__(app)
+        self.search_first = search      # go straight to typing a name
         self.consoles = None
         self.error = ""
         self.sel = 0
@@ -61,6 +63,9 @@ class ConsoleList(Screen):
             cid = int(c.get("ID") or 0)
             consoles.append({**c, "_local": here.get(cid, 0), "_folder": folder_for_console(cid, rom_dir)})
         self.consoles = sorted(consoles, key=lambda c: (c["_folder"] is None, c.get("Name", "").lower()))
+        if self.search_first and self.app.top is self:
+            self.search_first = False
+            self.open_search()
 
     @property
     def cols(self):
@@ -92,8 +97,8 @@ class ConsoleList(Screen):
 
     def draw(self, s):
         gfx.blit_text(s, "RetroAchievements Library", (60, 34), 34, gfx.TEXT, True)
-        gfx.blit_text(s, "Pick a console to see every game that has achievements, or press "
-                      f"{text_label(self.app.input.pad_family, 'y')} to search them all.", (60, 80), 18, gfx.TEXT_DIM)
+        gfx.blit_text(s, "Pick a console, or press "
+                      f"{text_label(self.app.input.pad_family, 'y')} to search them all", (60, 80), 18, gfx.TEXT_DIM)
         if not self.consoles:
             gfx.blit_text(s, self.error or "Loading consoles…", (60, 140), 20,
                           gfx.RED if self.error else gfx.TEXT_FAINT, max_w=gfx.W - 120)
@@ -107,7 +112,8 @@ class ConsoleList(Screen):
                             self.CW, self.CH)
             if r.y > gfx.H or r.bottom < y0 - 20:
                 continue
-            row_box(s, r, i == self.sel, self.app.t, 16)
+            row_box(s, r, i == self.sel)
+            zone(r, tap_row(self, i))
             draw_icon_slot(s, (r.centerx - 28, r.y + 16, 56, 56),
                            url_image(self.app, c.get("IconURL", ""), 56, radius=6), 8)
             there = c["_folder"] is not None
@@ -115,11 +121,11 @@ class ConsoleList(Screen):
                           max_w=self.CW - 16, anchor="midtop")
             sub = "No matching roms folder" if not there else \
                 f"{c['_local']} in your library" if c["_local"] else f"roms/{c['_folder']}"
-            gfx.blit_text(s, sub, (r.centerx, r.y + 110), 13, gfx.TEXT_DIM if there else gfx.TEXT_FAINT,
+            gfx.blit_text(s, sub, (r.centerx, r.y + 110), 14, gfx.TEXT_DIM if there else gfx.TEXT_FAINT,
                           max_w=self.CW - 16, anchor="midtop")
 
     def hints(self):
-        return [("a", "Open"), *([("y", "Search")] if self.consoles else []), ("lb", "Page up"), ("rb", "Page down"),
+        return [("a", "Open"), *([("y", "Search")] if self.consoles else []), ("lb", ""), ("rb", "Page"),
                 ("b", "Back")]
 
 
@@ -137,6 +143,7 @@ def matches(query: str, title: str) -> bool:
 
 
 class SearchResults(Screen):
+    quick_menu = True
     """Games with achievements on every console whose title matches, with their console beside them.
 
     RetroAchievements has no search API, so each console's game list is fetched (cached for a week,
@@ -223,16 +230,16 @@ class SearchResults(Screen):
             gfx.blit_text(s, msg, (60, 130), 20, gfx.TEXT_FAINT, max_w=gfx.W - 120)
             return
         have, cw = self.app.library.by_ra, 250
-        for i, r in list_rows(self, s, len(self.results), 122, 64, gap=8, radius=12):
+        for i, r in list_rows(self, s, len(self.results), 122, 64, gap=8):
             g = self.results[i]
             c = g["_console"]
             game_row(self.app, s, r, g, cw + 40)
             x = r.right - 16 - cw       # the console: the point of the search
             draw_icon_slot(s, (x, r.centery - 14, 28, 28), url_image(self.app, c.get("IconURL", ""), 28, radius=4), 4)
             gfx.blit_text(s, c.get("Name", ""), (x + 38, r.y + 9), 15, gfx.TEXT, True, max_w=cw - 40)
-            tag, col = ("✓ In your library", gfx.GREEN) if int(g.get("ID") or 0) in have else \
+            tag, col = ("In your library", gfx.TEXT) if int(g.get("ID") or 0) in have else \
                 (f"roms/{c['_folder']}" if c.get("_folder") else "No roms folder", gfx.TEXT_FAINT)
-            gfx.blit_text(s, tag, (x + 38, r.y + 31), 13, col, max_w=cw - 40)
+            gfx.blit_text(s, tag, (x + 38, r.y + 31), 14, col, max_w=cw - 40)
 
     def hints(self):
         h = []
@@ -247,6 +254,7 @@ FILTERS = ["All games", "Not in my library", "In my library"]
 
 
 class GameList(Screen):
+    quick_menu = True
     def __init__(self, app, console):
         super().__init__(app)
         self.console = console
@@ -265,6 +273,9 @@ class GameList(Screen):
 
     def _failed(self, e):
         self.error = str(e) if isinstance(e, RAError) else f"Error: {e}"
+
+    def _show(self, i):
+        self.filter, self.sel, self.scroll = i, 0, 0
 
     def _items(self):
         if not self.games or self.filter == 0:
@@ -291,8 +302,7 @@ class GameList(Screen):
             self.app.pop()
             return
         if a == "y":
-            self.filter = (self.filter + 1) % len(FILTERS)
-            self.sel = self.scroll = 0
+            self._show((self.filter + 1) % len(FILTERS))
             return
         items = self._items()
         if not items:
@@ -310,30 +320,28 @@ class GameList(Screen):
         c = self.console
         draw_icon_slot(s, (60, 30, 56, 56), url_image(self.app, c.get("IconURL", ""), 56, radius=6), 8)
         gfx.blit_text(s, c.get("Name", ""), (132, 28), 32, gfx.TEXT, True, max_w=gfx.W - 640)
-        gfx.blit_text(s, f"Games go to roms/{self.folder}" if self.folder else "No matching roms folder", (132, 70), 16,
-                      gfx.TEXT_DIM)
-        pills(s, FILTERS, self.filter, 46, right=gfx.W - 60, size=15, h=32, gap=8)
         items = self._items()
+        n = f"{len(items)} game{'s' if len(items) != 1 else ''} with achievements" if self.games else ""
+        gfx.blit_text(s, n, (132, 70), 16, gfx.TEXT_DIM)
+        tabs(s, FILTERS, self.filter, 40, right=gfx.W - 60, size=16, on_tap=self._show)
         if not items:
             msg = self.error or ("Loading games…" if self.games is None else "No games here.")
             gfx.blit_text(s, msg, (60, 130), 20, gfx.RED if self.error else gfx.TEXT_FAINT, max_w=gfx.W - 120)
             return
-        gfx.blit_text(s, f"{len(items)} games", (60, 102), 15, gfx.TEXT_FAINT)
         have, progress = self.app.library.by_ra, self.app.ra.completion_by_id
-        for i, r in list_rows(self, s, len(items), 130, 64, gap=8, radius=12):
+        for i, r in list_rows(self, s, len(items), 130, 64, gap=8):
             g = items[i]
             gid = int(g.get("ID") or 0)
             game_row(self.app, s, r, g, 360)
             p = progress.get(gid) or {}
             if int(p.get("MaxPossible") or 0):
                 got, total = int(p.get("NumAwarded") or 0), int(p["MaxPossible"])
-                gfx.blit_text(s, f"{got}/{total}", (r.right - 330, r.y + 12), 13, gfx.TEXT_DIM)
-                gfx.progress_bar(s, (r.right - 330, r.y + 34, 140, 6), got / total)
+                gfx.blit_text(s, f"{got}/{total}", (r.right - 190, r.centery), 16, gfx.TEXT, True, anchor="midright")
             if gid in have:
-                gfx.blit_text(s, "✓ In your library", (r.right - 18, r.centery), 15, gfx.GREEN, True, anchor="midright")
+                gfx.blit_text(s, "In your library", (r.right - 18, r.centery), 15, gfx.TEXT_DIM, anchor="midright")
 
     def hints(self):
         items = self._items()
         here = bool(items) and int(items[min(self.sel, len(items) - 1)].get("ID") or 0) in self.app.library.by_ra
-        return [("a", "Play" if here else "Get game"), ("x", "Achievements"), ("y", "Filter"), ("lb", "Page up"),
-                ("rb", "Page down"), ("b", "Back")]
+        return [("a", "Play" if here else "Get game"), ("x", "Achievements"), ("y", "Filter"), ("lb", ""),
+                ("rb", "Page"), ("b", "Back")]

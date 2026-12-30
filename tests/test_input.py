@@ -128,3 +128,16 @@ def test_unplugging_a_pad_stops_it_scrolling(pads):
     assert i.process(button(pygame.CONTROLLER_BUTTON_DPAD_DOWN, 1)) == ["down"]
     i.process(pads.unplug(1))
     assert i.update(3) == []
+
+
+def test_steam_deck_controls_get_the_decks_button_names(pads, monkeypatch):
+    """Steam presents the Deck's own controls as an Xbox 360 pad."""
+    monkeypatch.setenv("SteamDeck", "1")
+    i = new_input(pads)
+    assert i.last_device == "pad" and i.pad_family == "steam"
+    i.process(pads.plug(1, "Microsoft X-Box 360 pad 0"))
+    assert i.pad_family == "steam"
+    i.process(pads.plug(2, "DualSense Wireless Controller"))
+    assert i.pad_family == "ps5"
+    i.chosen = "nintendo"
+    assert i.pad_family == "nintendo"

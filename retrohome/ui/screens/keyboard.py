@@ -5,6 +5,7 @@ import pygame
 
 from .. import gfx
 from ..screen import Screen
+from ..widgets import zone
 
 ROWS_LOWER = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm_.@"]
 ROWS_UPPER = ["!#$%&*()+=", "QWERTYUIOP", "ASDFGHJKL/", "ZXCVBNM:,?"]
@@ -47,6 +48,21 @@ class Keyboard(Screen):
                 with contextlib.suppress(pygame.error):     # nothing to paste
                     self.value += (pygame.scrap.get_text() or "").strip()
 
+    def _key(self, k):
+        if k == "Shift":
+            self.shift = not self.shift
+        elif k == "Delete":
+            self.value = self.value[:-1]
+        elif k == "Done":
+            self._close(True)
+        else:
+            self.value += " " if k == "Space" else k
+
+    def _tap(self, at, k):
+        self.r, self.c = at
+        self.app.sounds.play("move")
+        self._key(k)
+
     def on_action(self, a):
         rows = self._rows()
         nrows = len(rows) + 1
@@ -61,18 +77,7 @@ class Keyboard(Screen):
         elif a == "a" and self.app.input.last_device == "keyboard":
             self._close(True)   # Enter on a physical keyboard finishes
         elif a == "a":
-            if self.r == len(rows):
-                k = SPECIAL[self.c]
-                if k == "Shift":
-                    self.shift = not self.shift
-                elif k == "Space":
-                    self.value += " "
-                elif k == "Delete":
-                    self.value = self.value[:-1]
-                elif k == "Done":
-                    self._close(True)
-            else:
-                self.value += rows[self.r][self.c]
+            self._key(SPECIAL[self.c] if self.r == len(rows) else rows[self.r][self.c])
         elif a == "b":
             if self.app.input.last_device == "pad" and self.value:
                 self.value = self.value[:-1]
@@ -92,7 +97,7 @@ class Keyboard(Screen):
             self.c = min(self.c, len(rows[self.r]) - 1)
 
     def draw(self, s):
-        gfx.dim(s, (0, 0, 0, 200))
+        gfx.dim(s, (*gfx.BG, 244))       # nearly solid: nothing behind the keys to read around
         gfx.blit_text(s, self.title, (gfx.W // 2, 90), 30, gfx.TEXT, True, anchor="center")
         if self.hint:
             gfx.blit_text(s, self.hint, (gfx.W // 2, 128), 18, gfx.TEXT_DIM, anchor="center", max_w=1000)
@@ -115,20 +120,23 @@ class Keyboard(Screen):
             for ci, ch in enumerate(row):
                 r = pygame.Rect(x + ci * (key_w + gap), y0 + ri * (key_h + gap), key_w, key_h)
                 sel = (ri, ci) == (self.r, self.c)
-                gfx.rrect(s, gfx.TEXT if sel else (255, 255, 255, 26), r, 12)
+                gfx.rrect(s, gfx.TEXT if sel else (255, 255, 255, 26), r, 10)
+                zone(r, lambda ch=ch, at=(ri, ci): self._tap(at, ch))
                 gfx.blit_text(s, ch, r.center, 28, gfx.INK if sel else gfx.TEXT, True, anchor="center")
         # special row
         widths = [180, 380, 180, 180]
         total = sum(widths) + gap * 3
         x = (gfx.W - total) // 2
         y = y0 + len(rows) * (key_h + gap)
+        last = len(rows)
         for ci, (k, w) in enumerate(zip(SPECIAL, widths, strict=True)):
             r = pygame.Rect(x, y, w, key_h)
             sel = (len(rows), ci) == (self.r, self.c)
-            col = gfx.TEXT if sel else ((0, 112, 209, 200) if k == "Done" else (255, 255, 255, 26))
+            col = gfx.TEXT if sel else ((*gfx.accent, 150) if k == "Done" else (255, 255, 255, 26))
             if k == "Shift" and self.shift and not sel:
                 col = (255, 255, 255, 70)
-            gfx.rrect(s, col, r, 12)
+            gfx.rrect(s, col, r, 10)
+            zone(r, lambda k=k, at=(last, ci): self._tap(at, k))
             gfx.blit_text(s, k, r.center, 22, gfx.INK if sel else gfx.TEXT, True, anchor="center")
             x += w + gap
 

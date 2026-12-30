@@ -11,6 +11,8 @@ from .common import ago, draw_icon_slot, url_image
 
 
 class NewSetsScreen(Screen):
+    quick_menu = True
+
     def __init__(self, app):
         super().__init__(app)
         self.sel = 0
@@ -61,7 +63,7 @@ class NewSetsScreen(Screen):
             gfx.blit_text(s, it["Title"], (r.x + 80, r.y + 10), 20, gfx.TEXT, True, max_w=r.w - 420)
             sub = "  ·  ".join(b for b in (it["ConsoleName"], f"by {it['author']}" if it["author"] else "") if b)
             gfx.blit_text(s, sub, (r.x + 80, r.y + 38), 15, gfx.TEXT_DIM, max_w=r.w - 420)
-            tag, col = ("In your library", gfx.GREEN) if it["GameID"] in have else \
+            tag, col = ("In your library", gfx.accent) if it["GameID"] in have else \
                 ("Not in your library" if self._folder(it) else "No roms folder", gfx.TEXT_FAINT)
             gfx.blit_text(s, tag, (r.right - 24, r.y + 14), 15, col, True, anchor="topright")
             if it["added"]:

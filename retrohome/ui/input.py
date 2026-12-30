@@ -6,6 +6,7 @@ Produces simple action strings: up down left right a b x y lb rb start select
 import pygame
 
 from ..padstyle import family_from_name
+from ..paths import on_steam_deck
 
 UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
 DIRS = (UP, DOWN, LEFT, RIGHT)
@@ -59,11 +60,20 @@ class Input:
         self.cur_dir = None
         self.text_mode = False
         self.last_device = "keyboard"
-        self.pad_family = "xbox"        # family of the controller used most recently (for button labels)
+        self.on_deck = on_steam_deck()
+        self.detected = "steam" if self.on_deck else "xbox"     # family of the pad used most recently
+        self.chosen = ""                # family picked in Settings, if any
         self.families = {}              # joystick instance id -> family
         self.enabled = True
         for i in range(pygame.joystick.get_count()):
             self._add_device(i)
+        if self.on_deck or self.controllers or self.joysticks:
+            self.last_device = "pad"        # show controller prompts from the start
+
+    @property
+    def pad_family(self):
+        """Whose button names and symbols to show."""
+        return self.chosen or self.detected
 
     # ------------------------------------------------------------ devices
     def _add_device(self, idx):
@@ -81,7 +91,7 @@ class Input:
                 name = (is_pad and self.ctrl.name_forindex(idx)) or name
             except Exception:
                 pass
-        self.families[iid] = self.pad_family = family_from_name(name)
+        self.families[iid] = self.detected = family_from_name(name, self.on_deck)
         if iid in self.controllers or iid in self.joysticks:
             return
         if is_pad:
@@ -136,7 +146,7 @@ class Input:
         # ---- SDL GameController (standardised layout) ----
         elif self.ctrl and t == pygame.CONTROLLERBUTTONDOWN:
             self.last_device = "pad"
-            self.pad_family = self.families.get(getattr(event, "instance_id", None), self.pad_family)
+            self.detected = self.families.get(getattr(event, "instance_id", None), self.detected)
             a = PAD_BUTTONS.get(event.button)
             if a in DIRS:
                 self._press_dir(("cb", a), a, out)
@@ -156,7 +166,7 @@ class Input:
         # ---- raw joystick fallback (ignored for devices opened as controllers) ----
         elif t == pygame.JOYBUTTONDOWN and event.instance_id in self.joysticks:
             self.last_device = "pad"
-            self.pad_family = self.families.get(event.instance_id, self.pad_family)
+            self.detected = self.families.get(event.instance_id, self.detected)
             a = JOY_BUTTONS.get(event.button)
             if a:
                 out.append(a)

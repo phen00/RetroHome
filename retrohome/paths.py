@@ -87,6 +87,16 @@ def cache_dir() -> Path:
     return d
 
 
+def on_steam_deck() -> bool:
+    """Steam sets SteamDeck=1 for what it starts; otherwise ask the hardware (LCD: Jupiter, OLED: Galileo)."""
+    if os.environ.get("SteamDeck") == "1":
+        return True
+    try:
+        return Path("/sys/devices/virtual/dmi/id/product_name").read_text().strip().lower() in ("jupiter", "galileo")
+    except OSError:
+        return False
+
+
 def in_gaming_mode() -> bool:
     """Steam Deck Gaming Mode: windows are managed by gamescope, so RetroHome leaves its own alone."""
     return bool(os.environ.get("GAMESCOPE_WAYLAND_DISPLAY")) or \

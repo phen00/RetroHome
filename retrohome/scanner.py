@@ -22,6 +22,12 @@ _REGION_WORDS = ("usa", "europe", "japan", "world", "en", "fr", "de", "es", "it"
                  "australia", "korea", "brazil", "rev", "v1", "beta", "proto", "demo")
 
 
+def article_first(t: str) -> str:
+    """'Legend of Zelda, The - X' / 'Legend of Zelda, The: X' -> 'The Legend of Zelda - X'"""
+    m = re.match(r"^(.*?),\s*(The|A|An|Le|La|Les|Der|Die|Das)(\s*[-:].*)?$", t, re.I)
+    return f"{m.group(2)} {m.group(1)}{m.group(3) or ''}" if m else t
+
+
 @dataclass
 class Game:
     id: str                 # stable key: "<system>/<relative path>"
@@ -47,7 +53,7 @@ class Game:
         if not self.ra_title:
             return ""
         t = re.sub(r"~[^~]*~\s*", "", self.ra_title)
-        return t.split(" | ")[0].strip()
+        return article_first(t.split(" | ")[0].strip())
 
 
 _RELNUM_RE = re.compile(r"^(\d{4})\s*-\s+(\S.*)$")
@@ -105,10 +111,7 @@ def clean_title(name: str) -> tuple:
     tags = " ".join(m.group(0).strip() for m in _TAG_RE.finditer(name))
     t = _TAG_RE.sub("", name).strip()
     t = t.replace("_", " ")
-    # "Name, The - Subtitle" / "Name, The"
-    m = re.match(r"^(.*?),\s*(The|A|An|Le|La|Les|Der|Die|Das)(\s*[-:].*)?$", t, re.I)
-    if m:
-        t = f"{m.group(2)} {m.group(1)}{m.group(3) or ''}"
+    t = article_first(t)
     t = re.sub(r"\s{2,}", " ", t).strip(" -")
     return (t or name), tags
 

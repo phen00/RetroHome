@@ -14,7 +14,7 @@
 **Achievement pop-ups**
 - Earning one shows its badge, its name and how many percent of players have it, then what it was for, with a
   sound. Rare ones (under 10%) get a gold ring and a bigger sound
-- Three sounds to choose from in *Settings → Account*, and *Try the pop-up* to hear them
+- Four sounds to choose from in *Settings → Account*, or use a file of your own. *Try the pop-up* plays it
 
 **Buttons**
 - One controller layout for Dolphin, PCSX2 and DuckStation, with an undo

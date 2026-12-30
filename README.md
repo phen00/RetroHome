@@ -45,7 +45,7 @@ Because downloading games on Steam Deck can be a hassle. You no longer need to e
 - Press both sticks and the game **pauses under RetroHome's own menu**: resume, save, load,
   fast-forward, that game's achievements, or quit
 - **The same button combos in every emulator**, and you can change them
-- **Achievement pop-ups** with the name, how many players have it, and what it was for, plus a fanfare
+- **Achievement pop-ups** with the name, how many players have it, and what it was for, plus a sound
 - One controller layout for the emulators that don't set themselves up
 
 ### 🏆 RetroAchievements, front and centre

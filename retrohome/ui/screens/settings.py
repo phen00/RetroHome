@@ -11,8 +11,8 @@ from ...accounts import online_server
 from ...controls import set_nintendo_letters
 from ...emulators import STANDALONE, LaunchError
 from ...padstyle import CHOICES
-from ...paths import FROZEN
-from ...popup import SOUNDS
+from ...paths import FROZEN, config_dir
+from ...popup import SOUNDS, own_sound
 from .. import gfx
 from ..screen import Screen
 from ..widgets import focus, list_window, move, row_box, switch, zone
@@ -81,8 +81,8 @@ class Settings(Screen):
         return [*rows, Row("Refresh achievements", "Download your profile and progress again", self._refresh_ra),
                 Row("Achievement pop-ups", "RetroHome's own, over the game",
                     partial(self._toggle, "achievement_popups"), cfg["achievement_popups"]),
-                Row("Pop-up sound", "Rare achievements get a bigger version of it", self._next_sound,
-                    SOUNDS.get(cfg["popup_sound"], "Crown")),
+                Row("Pop-up sound", "Rare achievements get a bigger version of it. For your own, put achievement.ogg, "
+                    f".wav or .mp3 in {config_dir()}", self._next_sound, SOUNDS.get(cfg["popup_sound"], "Pulse")),
                 Row("Try the pop-up", "A made-up achievement, to see and hear it", self._try_popup),
                 Row("Friend notifications", "When someone you follow starts playing",
                     partial(self._toggle, "friend_alerts"), cfg["friend_alerts"])]
@@ -313,7 +313,7 @@ class Settings(Screen):
                        if missing else "Every game you've looked at has its pictures")
 
     def _next_sound(self):
-        keys, cur = list(SOUNDS), self.app.config["popup_sound"]
+        keys, cur = [k for k in SOUNDS if k != "own" or own_sound()], self.app.config["popup_sound"]
         self.app.config["popup_sound"] = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else keys[0]
         self._build()
 

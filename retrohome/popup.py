@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from .paths import IS_WINDOWS, in_gaming_mode, resource, set_own_env
+from .paths import IS_WINDOWS, config_dir, in_gaming_mode, resource, set_own_env
 
 SIZE = (760, 132)               # the canvas, in RetroHome's logical pixels
 HEIGHT, WIDTH = 84, 640         # the bar when it's fully open
@@ -111,8 +111,18 @@ def load_badge(path):
 
 # ---------------------------------------------------------------- the sound
 # assets/sounds, made by tools/make_sounds.py; each has a bigger version for rare achievements
-SOUNDS = {"crown": "Crown", "ascend": "Ascend", "spark": "Spark", "": "Off"}
+SOUNDS = {"pulse": "Pulse", "glow": "Glow", "crown": "Crown", "spark": "Spark", "own": "Your own", "": "Off"}
 VOLUME = 0.7
+
+
+def own_sound(rare=False):
+    """The player's own file: achievement.ogg / .wav / .mp3 (or achievement-rare.*) next to the settings."""
+    for stem in (("achievement-rare", "achievement") if rare else ("achievement",)):
+        for ext in ("ogg", "wav", "mp3"):
+            path = config_dir() / f"{stem}.{ext}"
+            if path.is_file():
+                return path
+    return None
 
 
 class Player:
@@ -121,11 +131,13 @@ class Player:
     @staticmethod
     def play(name, rare):
         import pygame
-        if name not in SOUNDS or not name:
+        path = own_sound(rare) if name == "own" else \
+            resource("assets", "sounds", f"{name}{'-rare' if rare else ''}.ogg") if name in SOUNDS and name else None
+        if not path:
             return
         try:
             pygame.mixer.init(44100, -16, 2, 1024)
-            sound = pygame.mixer.Sound(str(resource("assets", "sounds", f"{name}{'-rare' if rare else ''}.ogg")))
+            sound = pygame.mixer.Sound(str(path))
             sound.set_volume(VOLUME)
             sound.play()
         except (pygame.error, NotImplementedError, OSError):
@@ -279,7 +291,7 @@ def show(window, item, player=None):
     badge = load_badge(item.get("badge"))
     percent = item.get("percent")
     if player:
-        player.play(item.get("sound", "crown"), percent is not None and percent < RARE)
+        player.play(item.get("sound", "pulse"), percent is not None and percent < RARE)
     start = time.monotonic()
     window.paint(draw(item, badge, 0.0).real)
     window.show()

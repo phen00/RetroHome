@@ -101,9 +101,18 @@ def test_every_moment_can_be_drawn(percent, words):
 
 
 def test_every_sound_is_there():
-    for name in filter(None, popup.SOUNDS):
+    for name in (n for n in popup.SOUNDS if n not in ("", "own")):
         for rare in ("", "-rare"):
             assert (Path(ROOT) / "assets" / "sounds" / f"{name}{rare}.ogg").read_bytes()[:4] == b"OggS"
+
+
+def test_your_own_sound():
+    from retrohome.paths import config_dir
+    assert popup.own_sound() is None
+    (config_dir() / "achievement.mp3").write_bytes(b"x")
+    assert popup.own_sound(rare=True).name == "achievement.mp3"
+    (config_dir() / "achievement-rare.wav").write_bytes(b"x")
+    assert popup.own_sound(rare=True).name == "achievement-rare.wav" and popup.own_sound().suffix == ".mp3"
 
 
 @pytest.mark.skipif(not (sys.platform == "win32" or os.environ.get("DISPLAY")), reason="needs a screen")
